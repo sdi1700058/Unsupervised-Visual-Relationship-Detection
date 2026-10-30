@@ -2,8 +2,8 @@
 """The liveness of FOSAE exports: bits on, distinct latents and self-pairs.
 
 A latent is dead when no bit is on in any frame. Zero-suppression killed the
-latent in 17 of 32 runs of the grid of 2026-10-09 (measured from
-`val_activation`), so every export gets this check before an evaluation reads
+latent in 17 of 32 runs of the grid of 2026-10-09, measured from
+`val_activation`. So every export gets this check before an evaluation reads
 it.
 
     .venv-local/bin/python tools/analysis/export_liveness.py \\
