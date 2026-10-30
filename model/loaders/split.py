@@ -117,15 +117,64 @@ def assign_clips(frame_ids, fractions=(0.90, 0.05, 0.05), group=None,
     return out
 
 
+def read_clip_list(path):
+    """The clip ids of a list file, one on each line.
+
+    Blank lines and lines that start with `#` are left out.
+    """
+    with open(path) as f:
+        return [line.strip() for line in f
+                if line.strip() and not line.lstrip().startswith("#")]
+
+
+def assign_clips_from_lists(frame_ids, val_clips, test_clips):
+    """`{clip: "train" | "val" | "test"}` from two lists of clip ids.
+
+    Added 2026-10-30 for the official splits of SE and VidVRD. Every clip that
+    no list names goes to train. A clip in both lists, a listed clip that did
+    not load, and an empty split each stop the run.
+    """
+    clips = list(collections.OrderedDict.fromkeys(_video_of(f)
+                                                  for f in frame_ids))
+    val, test = set(val_clips), set(test_clips)
+    both = sorted(val & test)
+    if both:
+        raise ValueError("%d clips are in the val list and in the test list, "
+                         "for example %r" % (len(both), both[0]))
+    missing = sorted((val | test) - set(clips))
+    if missing:
+        raise ValueError("%d listed clips are not in this load, for example "
+                         "%r" % (len(missing), missing[0]))
+    out = collections.OrderedDict()
+    for clip in clips:
+        out[clip] = ("val" if clip in val else
+                     "test" if clip in test else "train")
+    for name in SPLITS:
+        if name not in out.values():
+            raise ValueError("the lists leave the %s split with no clip"
+                             % name)
+    return out
+
+
 def split_states(states, frame_ids, pairs, fractions=(0.90, 0.05, 0.05),
-                 group=None, val_groups=None, test_groups=None):
+                 group=None, val_groups=None, test_groups=None,
+                 val_list=None, test_list=None):
     """`(train, val, test, info)`, each split the states of its own clips' pairs.
 
     `states` is indexed like `frame_ids`. `info` holds the clip and pair counts
-    of each split, for the log and the run manifest.
+    of each split, for the log and the run manifest. `val_list` and
+    `test_list` name the clips of val and test, and exclude `group`.
     """
-    assignment = assign_clips(frame_ids, fractions, group=group,
-                              val_groups=val_groups, test_groups=test_groups)
+    lists = val_list is not None or test_list is not None
+    if lists and group:
+        raise ValueError("give the clip lists or SPLIT_GROUP, not both")
+    if lists:
+        assignment = assign_clips_from_lists(frame_ids, val_list or [],
+                                             test_list or [])
+    else:
+        assignment = assign_clips(frame_ids, fractions, group=group,
+                                  val_groups=val_groups,
+                                  test_groups=test_groups)
     by_split = dict((s, []) for s in SPLITS)
     for i, j in pairs:
         by_split[assignment[_video_of(frame_ids[i])]].append((i, j))
@@ -145,6 +194,7 @@ def split_states(states, frame_ids, pairs, fractions=(0.90, 0.05, 0.05),
         "val_clips": [c for c, s in assignment.items() if s == "val"],
         "test_clips": [c for c, s in assignment.items() if s == "test"],
         "group": group,
+        "lists": bool(lists),
     }
     return out[0], out[1], out[2], info
 

@@ -645,11 +645,15 @@ def vidvrd(aeclass="FirstOrderSAE", U=None, A=None, P=None,
                          f"pairs the split never saw; use sequential")
     elif split_mode == "clip":
         from model.loaders.adjacency import sequential_pairs, strict_from_env
-        from model.loaders.split import split_states
+        from model.loaders.split import split_states, read_clip_list
         import re
         _pairs, _ = sequential_pairs(frame_ids, strict=strict_from_env())
         # SPLIT_GROUP, a regex on the clip name, keeps one session in one
         # split, so val and test show sessions that training never saw.
+        # SPLIT_VAL_FILE and SPLIT_TEST_FILE name the clips of val and test
+        # instead, for the official splits of SE and VidVRD (2026-10-30).
+        _val_file = os.environ.get("SPLIT_VAL_FILE") or None
+        _test_file = os.environ.get("SPLIT_TEST_FILE") or None
         train, val, test, split_info = split_states(
             all_states, frame_ids, _pairs,
             group=os.environ.get("SPLIT_GROUP") or None,
@@ -658,8 +662,13 @@ def vidvrd(aeclass="FirstOrderSAE", U=None, A=None, P=None,
                         if g] or None,
             test_groups=[g for g in re.split(r"[,:\s]+",
                                              os.environ.get("SPLIT_TEST", ""))
-                         if g] or None)
+                         if g] or None,
+            val_list=read_clip_list(_val_file) if _val_file else None,
+            test_list=read_clip_list(_test_file) if _test_file else None)
+        split_info["val_file"] = _val_file
+        split_info["test_file"] = _test_file
         print(f"[split] SPLIT=clip  group {split_info['group']!r}  "
+              f"lists {split_info['lists']}  "
               f"clips {split_info['clips']}  pairs {split_info['pairs']}")
     elif split_mode:
         raise SystemExit(f"vidvrd: SPLIT={split_mode!r} is unknown; use "

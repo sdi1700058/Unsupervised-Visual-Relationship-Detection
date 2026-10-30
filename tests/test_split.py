@@ -169,5 +169,66 @@ class TestFramesOf(unittest.TestCase):
         self.assertEqual(split.frames_of(frame_ids, []), [])
 
 
+class TestAssignByLists(unittest.TestCase):
+    """Two list files name the val and the test clips. Added 2026-10-30.
+
+    The official splits of SE and VidVRD name their test clips. No regex on
+    the clip name picks them out: the VidVRD test clips have the same
+    `ILSVRC2015_train_*` names as its train clips.
+    """
+
+    def test_listed_clips_go_to_their_split_and_the_rest_to_train(self):
+        frame_ids, _ = _clips(5, 3)
+        got = split.assign_clips_from_lists(frame_ids, ["clip001"],
+                                            ["clip003", "clip004"])
+        self.assertEqual(list(got.values()),
+                         ["train", "val", "train", "test", "test"])
+
+    def test_a_clip_in_both_lists_is_refused(self):
+        frame_ids, _ = _clips(4, 2)
+        with self.assertRaises(ValueError):
+            split.assign_clips_from_lists(frame_ids, ["clip001"],
+                                          ["clip001", "clip002"])
+
+    def test_a_listed_clip_that_did_not_load_is_refused(self):
+        frame_ids, _ = _clips(4, 2)
+        with self.assertRaises(ValueError):
+            split.assign_clips_from_lists(frame_ids, ["clip001"], ["clip099"])
+
+    def test_an_empty_split_is_refused(self):
+        frame_ids, _ = _clips(3, 2)
+        with self.assertRaises(ValueError):
+            split.assign_clips_from_lists(frame_ids, [], ["clip002"])
+
+    def test_split_states_takes_the_states_of_the_listed_clips(self):
+        frame_ids, pairs = _clips(4, 3)
+        states = np.arange(len(frame_ids))
+        train, val, test, info = split.split_states(
+            states, frame_ids, pairs, val_list=["clip000"],
+            test_list=["clip003"])
+        self.assertEqual(sorted(set(val.tolist())), [0, 1, 2])
+        self.assertEqual(sorted(set(test.tolist())), [9, 10, 11])
+        self.assertTrue(info["lists"])
+        self.assertEqual(info["test_clips"], ["clip003"])
+
+    def test_lists_and_a_group_together_are_refused(self):
+        frame_ids, pairs = _clips(4, 3)
+        with self.assertRaises(ValueError):
+            split.split_states(np.arange(len(frame_ids)), frame_ids, pairs,
+                               group="clip", val_list=["clip000"],
+                               test_list=["clip003"])
+
+    def test_read_clip_list_skips_blank_and_comment_lines(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".txt",
+                                         delete=False) as f:
+            f.write("# the test clips\nclip001\n\n  clip002 \n")
+        try:
+            self.assertEqual(split.read_clip_list(f.name),
+                             ["clip001", "clip002"])
+        finally:
+            os.remove(f.name)
+
+
 if __name__ == "__main__":
     unittest.main()
