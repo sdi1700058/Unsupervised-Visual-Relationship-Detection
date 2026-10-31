@@ -873,6 +873,15 @@ def run_dataset(spec, out_dir, official, crosscheck=None):
         (vocabulary[v], s)
         for v, s in naming_block["true_name_test"]["per_name"].items())
 
+    from metrics import namefree
+    C_te, L_te = X_te > 0, Y_te > 0
+    name_free = {
+        "bcubed": namefree.bcubed_extended(C_te, L_te),
+        "v_measure_ari": namefree.vmeasure_ari(C_te, L_te),
+        "cpr_pcpr": namefree.cpr_pcpr(C_te, L_te),
+        "matching_15_09": namefree.frame_matching(docs, export, split["test"]),
+    }
+
     if not os.path.isdir(out_dir):
         os.makedirs(out_dir)
     files = {}
@@ -950,6 +959,7 @@ def run_dataset(spec, out_dir, official, crosscheck=None):
         "self_check": self_check,
         "probe": probe,
         "naming": naming_block,
+        "name_free": name_free,
         "rows": rows,
     }
     with open(os.path.join(out_dir, "metrics_%s.json" % name), "w") as f:

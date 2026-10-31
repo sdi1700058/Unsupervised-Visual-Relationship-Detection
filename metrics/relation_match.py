@@ -66,6 +66,26 @@ def _participants(relation, ordered):
     return frozenset(relation)
 
 
+def clean(relations, ordered=False):
+    """Each relation once, and no relation of one object with itself.
+
+    These are the two fixes of section 3.4 of the evaluation design: the
+    scores divide by the size of the set of relations, not by the length of
+    a list, and a self-pair such as (n, n) is no relation between objects.
+    """
+    out, seen = [], set()
+    for rel in relations:
+        rel = tuple(rel)
+        if len(set(rel)) < len(rel):
+            continue
+        key = _participants(rel, ordered)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(rel)
+    return out
+
+
 def similarity(estimated, truth, ordered=False):
     """Maximised when the same objects take part, and only those.
 
