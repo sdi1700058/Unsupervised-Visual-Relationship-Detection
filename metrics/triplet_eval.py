@@ -23,8 +23,9 @@ categories, so the regime is oracle trajectory (VrdONE-oracle, 43.15).
   u binds slots a and b, and its bit (u, p) is on. The slot map of the bake
   gives the tracks. `ridge` fits the ridge readout of `predicate_probe.py`
   on the train clips. `m1_cv` gives each FOSAE predicate the name that
-  holds most often when it holds, on the train clips (many-to-one, Johnson
-  2007, cross-validated as in Gao and Johnson 2008). `m1_fit` fits the same
+  holds most often when it holds, on the train clips. This is the
+  many-to-one map of Johnson 2007, cross-validated as in Gao and Johnson
+  2008. `m1_fit` fits the same
   map on the clips that it scores. `one_to_one` gives each name to at most
   one predicate (Hungarian method). `fosae_names` keeps the names `pred_<p>`
   (choice b of the design), so its official numbers must be 0.
@@ -609,6 +610,12 @@ def one_to_one(X_train, Y_train):
             names[p] = int(np.argmax(together[p]))
             agreement[p] = together[p, names[p]] / on[:, p].sum()
     return names, agreement
+
+
+# `one_to_one` is the many-to-one map (M-1) of the routes `m1_cv` and
+# `m1_fit`. The route `one_to_one` uses `one_to_one_assignment` instead.
+# The old function name stays for the readers of the results of 2026-10-25.
+many_to_one = one_to_one
 
 
 def one_to_one_scores(X_eval, names, agreement, n_names):
