@@ -1,0 +1,57 @@
+"""Tests of planner/plan_eval.py on a toy clip."""
+
+import os
+import shutil
+import tempfile
+import unittest
+
+import numpy as np
+
+from planner import plan_eval as pe
+from planner.pddl.planner import find_fast_downward
+
+
+class HelperTests(unittest.TestCase):
+    def test_memorisation_counts_states_and_steps_seen_in_train(self):
+        trace = np.array([[0, 0], [1, 0], [1, 1]], dtype=np.int8)
+        train_states = {b"\x01\x00"}
+        train_steps = {(b"\x00\x00", b"\x01\x00")}
+        m = pe.memorisation(trace, train_states, train_steps)
+        self.assertEqual((m["states"], m["steps"]), (0.5, 0.5))
+
+    def test_real_changes(self):
+        z = np.array([[0], [0], [1], [1], [0]], dtype=np.int8)
+        self.assertEqual(pe.real_changes(z, {"row_i": 0, "row_j": 4}), 2)
+
+    def test_start_equal_to_goal_needs_no_planner(self):
+        z = np.zeros((2, 3), dtype=np.int8)
+        r = pe.plan_task(z, {"row_i": 0, "row_j": 1}, [], "blind", "/nonexistent",
+                         "1m", "1G")
+        self.assertEqual((r["found"], r["reason"], r["plan"]), (True, "start_is_goal", []))
+
+
+@unittest.skipUnless(find_fast_downward(), "Fast Downward is not built")
+class RunTests(unittest.TestCase):
+    def test_a_toy_run_writes_records_and_traces(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            f = ["a/%06d" % t for t in range(6)] + ["b/%06d" % t for t in range(6)]
+            z = np.array([[0, 0], [1, 0], [1, 1], [0, 1], [0, 0], [1, 0]] * 2,
+                         dtype=np.int8)
+            split = np.array(["train"] * 6 + ["test"] * 6)
+            docs = {"a": {}, "b": {}}
+            res = pe.run("vidvrd", z, f, split, docs, None, None,
+                         ("weakest_train",), ("blind",), tmp, "60s", "2G",
+                         per_rule=2, seed=0, ks=(2,))
+            self.assertTrue(res["records"])
+            r = res["records"][0]
+            for key in ("rule", "setup", "planner", "found", "reason",
+                        "plan_length", "real_changes", "memorisation"):
+                self.assertIn(key, r)
+            self.assertIn("| rule |", pe.table(res))
+        finally:
+            shutil.rmtree(tmp)
+
+
+if __name__ == "__main__":
+    unittest.main()
