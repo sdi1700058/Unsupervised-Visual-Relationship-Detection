@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""Tests for `ivt_eval.py`, ivtmetrics by the package and by an own copy.
+
+Each expected number comes from hand arithmetic. The hand scenario has
+three classes and two clips, and it gives each component (ivt, i, v, t, iv,
+it) its own answer, because agreement of the package and the own copy
+cannot find a wrong class table: both read the same table. A test that
+needs the package skips when `ivtmetrics` or scikit-learn is absent.
+
+    PYTHONPATH=. .venv-local/bin/python -m unittest \\
+        tests.test_ivt_eval
+"""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from metrics import ivt_eval as ie                              # noqa: E402
+from metrics import triplet_eval as te                          # noqa: E402
+from tests.test_triplet_eval import _doc, _toy_rung              # noqa: E402
+
+
+def _have_ivtmetrics():
+    try:
+        import ivtmetrics.recognition  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+NEED_IVT = unittest.skipUnless(_have_ivtmetrics(), "no ivtmetrics")
+
+# ------------------------------------------------------- hand scenario
+#
+# Columns, sorted: k0 (cup, on, hand), k1 (hand, in, cup), k2 (hand, on, cup).
+CLASSES = [("cup", "on", "hand"), ("hand", "in", "cup"), ("hand", "on", "cup")]
+TABLE = np.array([[0, 0, 1, 1, 0, 0],
+                  [1, 1, 0, 0, 1, 1],
+                  [2, 1, 1, 0, 2, 1]])
+CLIP_A = (np.array([[0, 0, 1], [0, 1, 0], [1, 0, 1], [0, 0, 0]]),
+          np.array([[0.0, 0.1, 0.9], [0.8, 0.5, 0.2], [0.7, 0.3, 0.4],
+                    [0.2, 0.6, 0.1]]))
+CLIP_B = (np.array([[0, 0, 1], [0, 0, 0]]),
+          np.array([[0.1, 0.9, 0.3], [0.4, 0.2, 0.5]]))
+# AP of each component on clip A, by hand. 29/36 is (1 + 2/3 + 3/4) / 3.
+HAND_A = {"ivt": [1 / 2., 1 / 2., 1.0], "i": [1 / 2., 29 / 36.],
+          "v": [1 / 2., 5 / 6.], "t": [29 / 36., 1 / 2.],
+          "iv": [1 / 2., 1 / 2., 1.0], "it": [1 / 2., 29 / 36.]}
+
+
+class TestClassTable(unittest.TestCase):
+
+    def test_class_list_sorts_the_triplets_of_every_clip(self):
+        docs = {"a": _doc("a", relations=((0, 1, "on", 2, 6),)),
+                "b": _doc("b", relations=((1, 0, "on", 0, 2),
+                                          (0, 1, "in", 3, 4)))}
+        self.assertEqual(ie.class_list(docs), CLASSES)
+
+    def test_the_ids_are_ranks_of_the_sorted_values(self):
+        self.assertEqual(ie.class_table(CLASSES).tolist(), TABLE.tolist())
+
+    def test_a_component_with_one_class_stops_the_run(self):
+        with self.assertRaises(SystemExit):
+            ie.class_table([("hand", "in", "cup"), ("hand", "on", "cup")])
+
+
+class TestOwnCopy(unittest.TestCase):
+
+    def test_a_component_takes_the_largest_value_of_its_classes(self):
+        got = ie.component_matrix(CLIP_A[1], TABLE, "i")
+        self.assertEqual(got.tolist(), [[0.0, 0.9], [0.8, 0.5], [0.7, 0.4],
+                                        [0.2, 0.6]])
+
+    def test_each_component_of_clip_a_by_hand(self):
+        got = ie.own_scores([CLIP_A], TABLE)
+        for component, want in HAND_A.items():
+            np.testing.assert_allclose(got[component]["AP"], want,
+                                       atol=1e-12, err_msg=component)
+            self.assertAlmostEqual(got[component]["mAP"], np.mean(want),
+                                   places=12, msg=component)
+
+    def test_a_class_with_no_positive_in_a_clip_is_skipped(self):
+        # Clip B holds k2 only, with AP 1/2. k0 and k1 are NaN there.
+        got = ie.own_scores([CLIP_A, CLIP_B], TABLE)["ivt"]
+        np.testing.assert_allclose(got["AP"], [0.5, 0.5, 0.75], atol=1e-12)
+        self.assertAlmostEqual(got["mAP"], 7 / 12., places=12)
+
+    def test_an_empty_prediction_gives_the_prevalence_not_zero(self):
+        # Every score ties, so the AP of a column is its share of positives.
+        got = ie.own_scores([(CLIP_A[0], np.zeros((4, 3)))], TABLE)["ivt"]
+        np.testing.assert_allclose(got["AP"], [0.25, 0.25, 0.5], atol=1e-12)
+
+    def test_an_unknown_component_is_refused(self):
+        with self.assertRaises(ValueError):
+            ie.component_matrix(CLIP_A[0], TABLE, "vt")
+
+    def test_a_nan_in_one_scorer_only_is_an_infinite_difference(self):
+        a = ie.own_scores([CLIP_A], TABLE)
+        b = ie.own_scores([CLIP_A, CLIP_B], TABLE)
+        self.assertEqual(ie.largest_difference(a, a), 0.0)
+        self.assertGreater(ie.largest_difference(a, b), 0.0)
+        c = ie.own_scores([CLIP_B], TABLE)
+        self.assertEqual(ie.largest_difference(a, c), float("inf"))
+
+
+@NEED_IVT
+class TestPackage(unittest.TestCase):
+
+    def test_the_package_gives_the_hand_numbers(self):
+        got = ie.package_scores([CLIP_A], TABLE)
+        for component, want in HAND_A.items():
+            np.testing.assert_allclose(got[component]["AP"], want,
+                                       atol=1e-12, err_msg=component)
+
+    def test_the_package_gives_the_prevalence_for_an_empty_prediction(self):
+        got = ie.package_scores([(CLIP_A[0], np.zeros((4, 3)))], TABLE)
+        np.testing.assert_allclose(got["ivt"]["AP"], [0.25, 0.25, 0.5],
+                                   atol=1e-12)
+
+    def test_the_package_and_the_own_copy_agree_on_random_clips(self):
+        rng = np.random.RandomState(1)
+        clips = [((rng.rand(12, 3) < 0.4).astype(int),
+                  np.round(rng.rand(12, 3), 1)) for _ in range(5)]
+        diff = ie.largest_difference(ie.package_scores(clips, TABLE),
+                                     ie.own_scores(clips, TABLE))
+        self.assertLessEqual(diff, ie.TOLERANCE)
+
+    def test_a_table_of_the_wrong_shape_fails_the_assertion(self):
+        with self.assertRaises(AssertionError):
+            ie.recognition(TABLE[:, :5])
+        with self.assertRaises(AssertionError):
+            ie.recognition(TABLE[::-1])
+
+    def test_vt_never_reaches_the_package(self):
+        with self.assertRaises(ValueError):
+            ie.package_scores([CLIP_A], TABLE, components=("vt",))
+
+    def test_the_numpy_error_state_comes_back(self):
+        before = np.geterr()
+        ie.recognition(TABLE)
+        self.assertEqual(np.geterr(), before)
+
+
+# ------------------------------------------------------------ predictors
+
+def _ivt_rung(root):
+    """The toy rung of `test_triplet_eval.py` with two classes.
+
+    Each clip holds (hand, on, cup) on frames [2, 6) and (cup, in, hand) on
+    frames [6, 9). The export is the toy export: unit 0 binds slots (0, 1)
+    with predicate 0 on at frames 2 to 5.
+    """
+    spec = _toy_rung(root)
+    for name in os.listdir(spec["truth"]):
+        clip = name[:-len(".json")]
+        with open(os.path.join(spec["truth"], name), "w") as f:
+            json.dump(_doc(clip, relations=((0, 1, "on", 2, 6),
+                                            (1, 0, "in", 6, 9))), f)
+    return spec
+
+
+class TestPredictors(unittest.TestCase):
+
+    def test_targets_mark_a_class_once(self):
+        doc = _doc("a", relations=((0, 1, "on", 2, 6), (0, 1, "on", 3, 4)))
+        frames = [(t, t) for t in range(10)]
+        got = ie.targets(doc, frames, {("hand", "on", "cup"): 0})
+        self.assertEqual(got[:, 0].tolist(), [0, 0, 1, 1, 1, 1, 0, 0, 0, 0])
+
+    def test_frequency_needs_both_categories_at_the_frame(self):
+        doc = _doc("a")
+        doc["trajectories"][7] = doc["trajectories"][7][:1]
+        prior = te.TripletPrior()
+        prior.count(_doc("b", relations=((0, 1, "on", 0, 2),
+                                         (0, 1, "on", 4, 6))))
+        frames = [(t, t) for t in range(10)]
+        got = ie.frequency_scores(doc, frames, [("hand", "on", "cup")], prior)
+        self.assertEqual(got[:, 0].tolist(), [2.0] * 7 + [0.0] + [2.0] * 2)
+
+    def test_frequency_needs_two_tracks_for_one_category_twice(self):
+        prior = te.TripletPrior()
+        prior.by_pair[("cup", "cup")]["near"] = 5
+        got = ie.frequency_scores(_doc("a"), [(0, 0)],
+                                  [("cup", "near", "cup")], prior)
+        self.assertEqual(got.tolist(), [[0.0]])
+
+    def test_probe_scores_take_the_largest_row_and_keep_the_floor(self):
+        keys = [(0, 0, 1), (0, 1, 0), (1, 0, 1)]
+        scores = np.array([[0.2, 0.7], [0.9, 0.1], [0.3, -0.4]])
+        column = {("hand", "on", "cup"): 0, ("cup", "in", "hand"): 1,
+                  ("hand", "in", "cup"): 2}
+        got = ie.probe_scores(_doc("a"), [(0, 0), (1, 1), (2, 2)], keys,
+                              scores, ["in", "on"], column, -5.0)
+        self.assertEqual(got.tolist(), [[0.7, 0.9, 0.2],
+                                        [-0.4, -5.0, 0.3],
+                                        [-5.0, -5.0, -5.0]])
+
+
+@NEED_IVT
+class TestRunDataset(unittest.TestCase):
+    """The toy rung with two classes, end to end."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.out = os.path.join(cls.tmp, "out")
+        cls.metrics = ie.run_dataset(_ivt_rung(cls.tmp), cls.out)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def row(self, clipset, predictor):
+        return [r for r in self.metrics["rows"] if r["clips"] == clipset
+                and r["predictor"] == predictor][0]
+
+    def test_perfect_gives_one_on_each_component(self):
+        self.assertTrue(self.metrics["self_check"])
+        for clipset in ("test", "testval"):
+            for component in ie.COMPONENTS:
+                self.assertEqual(self.row(clipset, "perfect")["package"]
+                                 [component]["mAP"], 1.0)
+
+    def test_frequency_ties_every_frame(self):
+        # Both classes score 3 on every frame. AP = prevalence: 3/10 for
+        # (cup, in, hand) and 4/10 for (hand, on, cup).
+        got = self.row("test", "frequency")["package"]
+        for component in ie.COMPONENTS:
+            self.assertAlmostEqual(got[component]["mAP"], 0.35, places=12)
+
+    def test_both_readouts_find_on_and_miss_in(self):
+        # "on" ranks its 4 frames first: AP 1. "in" has one score on
+        # every frame: AP 3/10. The mean is 0.65.
+        for route in ("ridge", "m1_cv", "one_to_one"):
+            got = self.row("test", route)["package"]["ivt"]
+            np.testing.assert_allclose(got["AP"], [0.3, 1.0], atol=1e-12)
+            self.assertAlmostEqual(got["mAP"], 0.65, places=12)
+
+    def test_the_package_and_the_own_copy_agree_on_each_row(self):
+        self.assertTrue(self.metrics["agree"])
+        self.assertEqual(len(self.metrics["rows"]), 2 * len(ie.PREDICTORS))
+
+    def test_the_metrics_file_records_the_run(self):
+        with open(os.path.join(self.out, "ivt_se.json")) as f:
+            m = json.load(f)
+        self.assertEqual(m["package"]["ivtmetrics"], "0.1.5")
+        self.assertEqual(m["classes"], [["cup", "in", "hand"],
+                                        ["hand", "on", "cup"]])
+        self.assertEqual(m["vocabulary"], ["in", "on"])
+        self.assertEqual(m["clips"], {"train": 3, "val": 1, "test": 1})
+
+    def test_the_table_holds_every_row(self):
+        text = ie.markdown_table(self.out)
+        self.assertIn("| SE | test | perfect | 1.0000 | 1.0000 |", text)
+        self.assertIn("| SE | testval | ridge | 0.6500 |", text)
+
+
+class TestCommandLine(unittest.TestCase):
+
+    def test_the_command_line_needs_a_dataset(self):
+        with self.assertRaises(SystemExit):
+            ie.main(["--out", tempfile.gettempdir()])
+
+    def test_tables_without_metrics_stop(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        with self.assertRaises(SystemExit):
+            ie.main(["--out", tmp, "--tables"])
