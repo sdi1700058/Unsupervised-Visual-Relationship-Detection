@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Successor prediction on the sources of one dataset, as JSON and a table.
+
+Spec sections 5 and 5.1 of
+`workbench/notes/plans/2026-10-30-evaluation-design.md`. Each learned export
+comes with the run folder that holds its split. R1 and R2 come from the
+first export, over the seeds. The oracle export holds the rows of the first
+export. A hypercube control and the no-change prediction come with every
+run::
+
+    .venv-local/bin/python metrics/successor_run.py --dataset se \\
+        --pair EXPORT.npz RUN_DIR [--pair EXPORT.npz RUN_DIR ...] \\
+        [--oracle ORACLE.npz] [--det] --out workbench/eval/successor/<date>/
+
+numpy and the standard library, Python 3.6.
+"""
+
+import argparse
+import json
+import os
+
+import numpy as np
+
+from metrics import successor as sp
+from metrics.action_labels import labels_for
+from metrics.sources import SEEDS, clip_of, load_source, read_split, row_split
+
+
+def _dead(latents):
+    """True when every row holds the same latent."""
+    return bool(len(np.unique(np.asarray(latents), axis=0)) <= 1)
+
+
+def _det(latents, frame_ids, split):
+    """Det of `metrics/m6_determinism.py` on the test rows, a diagnostic."""
+    from metrics.m6_determinism import analyse
+    rows = np.where(split == "test")[0]
+    clips = [clip_of(frame_ids[i]) for i in rows]
+    return analyse(np.asarray(latents)[rows], clips).get("determinism")
+
+
+def _rows(source, tag, latents, frame_ids, labels, split, units, rules, det):
+    det_value = _det(latents, frame_ids, split) if det else None
+    out = []
+    for unit in units:
+        for rule in rules:
+            out.append({"source": source, "repeat_or_seed": tag, "unit": unit,
+                        "rule": rule, "dead": _dead(latents), "det": det_value,
+                        "result": sp.evaluate(latents, frame_ids, labels,
+                                              split, unit, rule),
+                        "result_test_val": sp.evaluate(
+                            latents, frame_ids, labels, split, unit, rule,
+                            test_splits=("test", "val"))})
+    return out
+
+
+def _range(rows, source, key):
+    vals = [r["result"]["model"][key]["micro"] for r in rows
+            if r["source"] == source and r["unit"] == "segment"
+            and r["rule"] == "union" and r["result"]["model"] is not None]
+    if not vals:
+        return None
+    return {"lowest": min(vals), "mean": float(np.mean(vals)), "highest": max(vals)}
+
+
+def run(dataset, pairs, oracle=None, units=sp.UNITS, rules=sp.RULES,
+        seeds=SEEDS, level="pt", det=False, labels=None):
+    """Every row of one dataset. VidVRD has no labels and gives no rows."""
+    first = load_source(pairs[0][0], "learned")
+    frame_ids = list(first["frame_ids"])
+    if labels is None:
+        labels = labels_for(dataset, frame_ids, level=level)
+    result = {"dataset": dataset, "pairs": [list(p) for p in pairs],
+              "oracle": oracle, "level": level, "rows": [], "summary": {}}
+    if labels is None:
+        return result
+    rows = result["rows"]
+    for k, (export, run_dir) in enumerate(pairs):
+        src = load_source(export, "learned")
+        split = row_split(list(src["frame_ids"]), read_split(run_dir))
+        rows += _rows("learned", k + 1, src["latents"], list(src["frame_ids"]),
+                      labels, split, units, rules, det)
+    split = row_split(frame_ids, read_split(pairs[0][1]))
+    if oracle:
+        o = np.load(oracle)
+        if [str(x) for x in o["frame_ids"]] != frame_ids:
+            raise ValueError("the oracle rows differ from the first export")
+        rows += _rows("oracle", 1, o["latents"], frame_ids, labels, split,
+                      units, rules, det)
+    for source in ("R1", "R2"):
+        for seed in seeds:
+            s = load_source(pairs[0][0], source, seed)
+            rows += _rows(source, seed, s["latents"], frame_ids, labels,
+                          split, units, rules, False)
+    hz, hf, hl, hs = sp.hypercube()
+    rows += _rows("hypercube", 0, hz, hf, hl, hs, units, rules, False)
+    for source in ("learned", "R1", "R2"):
+        result["summary"][source] = {"bit_error": _range(rows, source, "bit_error"),
+                                     "exact": _range(rows, source, "exact")}
+    return result
+
+
+def _num(x, fmt="%.3f"):
+    return "-" if x is None else fmt % x
+
+
+def table(result):
+    """One Markdown table of the result."""
+    head = ("| source | run | unit | rule | test (known) | bit error | no change | "
+            "exact | no change | Hits@1 | MRR | Stern P | Stern R | "
+            "applicable | XOR mean | log2 actions | labels w/o train | flags |\n"
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+    if not result["rows"]:
+        return "%s: no action labels, so -.\n" % result["dataset"]
+    lines = []
+    for r in result["rows"]:
+        res, m, nc = r["result"], r["result"]["model"], r["result"]["no_change"]
+        c, x = res["counts"], res["xor"]
+        flags = ",".join(f for f, on in (("dead", r["dead"]),) if on)
+        if m is None:
+            lines.append("| %s | %s | %s | %s | 0 | - | - | - | - | - | - | - | - | - | - | - | %d | %s |"
+                         % (r["source"], r["repeat_or_seed"], r["unit"], r["rule"],
+                            c["labels_without_train"], flags))
+            continue
+        lines.append("| %s | %s | %s | %s | %d (%d) | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %d | %s |" % (
+            r["source"], r["repeat_or_seed"], r["unit"], r["rule"],
+            c["test_transitions"], c["test_known"],
+            _num(m["bit_error"]["micro"]), _num(nc["bit_error"]["micro"]),
+            _num(m["exact"]["micro"]), _num(nc["exact"]["micro"]),
+            _num(m["hits1"]["micro"]), _num(m["mrr"]["micro"]),
+            _num(m["stern"]["precision"]["micro"]), _num(m["stern"]["recall"]["micro"]),
+            _num(res["applicability_recall"]["micro"]),
+            _num(x["xor_mean"], "%.1f"), _num(x["log2_actions_after"], "%.1f"),
+            c["labels_without_train"], flags))
+    return head + "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--dataset", required=True, choices=("se", "havid", "kit", "vidvrd"))
+    ap.add_argument("--pair", nargs=2, action="append", required=True,
+                    metavar=("EXPORT", "RUN_DIR"))
+    ap.add_argument("--oracle")
+    ap.add_argument("--level", default="pt", choices=("pt", "aa"))
+    ap.add_argument("--det", action="store_true")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    result = run(a.dataset, [tuple(p) for p in a.pair], oracle=a.oracle,
+                 level=a.level, det=a.det)
+    os.makedirs(a.out, exist_ok=True)
+    stem = os.path.join(a.out, "successor_%s" % a.dataset)
+    with open(stem + ".json", "w") as f:
+        json.dump(result, f, indent=1)
+    with open(stem + ".md", "w") as f:
+        f.write(table(result))
+    print("wrote %s.json and %s.md, %d rows" % (stem, stem, len(result["rows"])))
+
+
+if __name__ == "__main__":
+    main()
