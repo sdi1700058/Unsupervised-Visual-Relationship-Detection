@@ -55,8 +55,8 @@ def learn_effects(z0, z1, act, rule="union"):
     """`{action: (add, delete, pre, count)}` from the train transitions.
 
     The union rule is Cube-Space AE, Theorem 2. The safe rule of SAM learning
-    keeps a bit in ADD only if every post-state holds it, and in DEL only if
-    no post-state holds it. `pre` holds 1 or 0 where every pre-state agrees
+    keeps a bit in ADD only if every post-state holds it. It keeps a bit in
+    DEL only if no post-state holds it. `pre` holds 1 or 0 where every pre-state agrees
     and -1 elsewhere, the precondition of SAM learning.
     """
     if rule not in RULES:
@@ -123,8 +123,8 @@ def effect_counts(z0, z1, z_hat):
     """Per transition `(tp, fp, fn)` of Stern et al. 2025.
 
     A changed bit is one new literal. TP counts the bits that both the model
-    and the data change, FP the bits that only the model changes, FN the bits
-    that only the data changes.
+    and the data change. FP counts the bits that only the model changes. FN
+    counts the bits that only the data changes.
     """
     cm, c = z_hat != z0, z1 != z0
     return (cm & c).sum(axis=1), (cm & ~c).sum(axis=1), (c & ~cm).sum(axis=1)
