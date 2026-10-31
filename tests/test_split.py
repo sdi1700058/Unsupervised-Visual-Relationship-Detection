@@ -173,8 +173,8 @@ class TestAssignByLists(unittest.TestCase):
     """Two list files name the val and the test clips. Added 2026-10-30.
 
     The official splits of SE and VidVRD name their test clips. No regex on
-    the clip name picks them out: the VidVRD test clips have the same
-    `ILSVRC2015_train_*` names as its train clips.
+    the clip name picks them out: no prefix of the clip name tells the train
+    clips from the test clips.
     """
 
     def test_listed_clips_go_to_their_split_and_the_rest_to_train(self):

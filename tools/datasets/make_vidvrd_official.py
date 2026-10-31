@@ -2,8 +2,9 @@
 """Link the VidVRD train clips and the official test clips into one folder.
 
 One bake then holds both, so the training scores its test BCE on the official
-test clips, and one export holds every clip that the evaluation reads. The
-links are relative, and the source files stay where they are.
+test clips. The same bake gives one export that holds every clip the
+evaluation reads. The links are relative, and the source files stay where
+they are.
 
     python3 tools/datasets/make_vidvrd_official.py \\
         --train workbench/scripts/train/rung_ids/vidvrd-fresh.txt \\

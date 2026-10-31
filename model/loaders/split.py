@@ -13,6 +13,11 @@ at least one clip. Each split then holds the "before" states of its pairs
 followed by their "after" states, the same layout the old split used, so the
 number of states per pair and the batch make-up stay comparable.
 
+**Three ways to choose val and test.** The default keeps load order, as
+above. `SPLIT_GROUP`, with `SPLIT_VAL` and `SPLIT_TEST`, puts whole named
+groups in val and test. Two list files, `SPLIT_VAL_FILE` and
+`SPLIT_TEST_FILE`, each name the clips of one split.
+
 **What it does not do.** It does not choose the pairs. The caller passes the
 pairs `model.loaders.adjacency.sequential_pairs` made, so this split and
 `build_transitions` agree on which frames are one step apart, including under
