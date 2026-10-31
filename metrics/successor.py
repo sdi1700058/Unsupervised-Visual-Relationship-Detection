@@ -233,7 +233,8 @@ def evaluate(latents, frame_ids, labels, split, unit, rule,
     """Every number of spec 5.1 for one source, one unit and one rule.
 
     `split` holds the split of each row. Effects fit on the train rows. The
-    model and the no-change prediction are scored on the test rows. The keys
+    function scores the model and the no-change prediction on the test
+    rows. The keys
     are `model`, `no_change`, `state_difference`, `applicability_recall`,
     `xor` and `counts`. `counts` holds `rows_without_label`, the rows of
     `labels` that hold the empty string.

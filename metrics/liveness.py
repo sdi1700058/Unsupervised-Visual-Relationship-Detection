@@ -64,6 +64,16 @@ PLATEAU_TOLERANCE = 0.002
 PLATEAU_MIN_RUNS = 2
 
 
+def distinct_latents(latents):
+    """The number of distinct latents among the rows of `latents`.
+
+    An export is dead when this number is 1 or less.
+    """
+    flat = np.asarray(latents)
+    flat = flat.reshape(flat.shape[0], -1)
+    return int(len(np.unique(flat, axis=0)))
+
+
 def export_facts(path):
     """`{frames, bits, distinct, ones, dead}` for one export.
 
@@ -93,7 +103,7 @@ def export_facts(path):
     flat = latents.reshape(latents.shape[0], -1)
     out["frames"] = int(flat.shape[0])
     out["bits"] = int(flat.shape[1])
-    out["distinct"] = int(len(np.unique(flat, axis=0)))
+    out["distinct"] = distinct_latents(flat)
     out["ones"] = int(flat.sum())
     out["dead"] = out["distinct"] <= 1
     return out

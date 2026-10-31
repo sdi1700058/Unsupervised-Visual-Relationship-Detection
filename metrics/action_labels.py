@@ -5,7 +5,8 @@ one action label for each transition, from the dataset and not from the
 latents. Something-Else gives the template of each clip. HA-ViD gives the
 primitive task of each clip, or the atomic actions as an option. KIT gives
 the action of the hand of each clip at each frame. VidVRD has no labels. A
-row with no label holds the empty string.
+row with no label holds the empty string. The default folders sit under the
+repository root, so the commands work from any folder.
 
 numpy and the standard library, Python 3.6.
 """
@@ -20,9 +21,12 @@ from metrics.sources import clip_of, frame_of
 from tools.datasets.convert_havid import read_segments
 from tools.datasets.convert_kit3d import read_actions
 
-SSV2 = "data/video/ssv2/raw"
-HAVID_TEMPORAL = "data/video/ha_vid/ext/HAViD_temporalAnnotation"
-KIT_LABELS = "data/video/kit_bimanual/ext/bimacs_rgbd_data_ground_truth"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SSV2 = os.path.join(ROOT, "data", "video", "ssv2", "raw")
+HAVID_TEMPORAL = os.path.join(ROOT, "data", "video", "ha_vid", "ext",
+                              "HAViD_temporalAnnotation")
+KIT_LABELS = os.path.join(ROOT, "data", "video", "kit_bimanual", "ext",
+                          "bimacs_rgbd_data_ground_truth")
 
 HAVID_CLIP = re.compile(r"^(?P<video>.+)_pt(?P<start>\d{6})_(?P<hand>lh|rh)$")
 KIT_CLIP = re.compile(r"^s(?P<subject>\d+)_(?P<task>.+)_take(?P<take>\d+)"

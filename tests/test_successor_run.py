@@ -5,6 +5,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -46,6 +47,16 @@ class RunTests(unittest.TestCase):
         self.assertIn("test+val", t)
         self.assertIn("## Summary", t)
 
+    def test_the_dead_flag_is_computed_once_for_each_source(self):
+        z, f, lab, split = sp.hypercube(n_transitions=40, seed=1)
+        with mock.patch.object(run, "_dead", wraps=run._dead) as dead:
+            rows = run._rows("learned", 1, z, f, lab, split, sp.UNITS,
+                             sp.RULES, False)
+        self.assertEqual(dead.call_count, 1)
+        self.assertEqual(len(rows), len(sp.UNITS) * len(sp.RULES))
+        self.assertFalse(rows[0]["dead"])
+        self.assertTrue(run._dead(np.zeros((5, 3))))
+
     def test_vidvrd_writes_a_dash(self):
         res = run.run("vidvrd", [(self.export, self.run_dir)], seeds=(0,))
         self.assertEqual(res["rows"], [])
@@ -59,3 +70,26 @@ class RunTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             run.run("se", [(self.export, self.run_dir), (export2, self.run_dir)],
                    seeds=(0,), labels=self.labels)
+
+
+class LineTests(unittest.TestCase):
+    def test_a_row_with_no_known_transition_keeps_its_counts(self):
+        r = {"source": "learned", "repeat_or_seed": 1, "unit": "frame",
+             "rule": "add", "dead": False, "det": None}
+        res = {"model": None, "no_change": None,
+               "applicability_recall": {"micro": None, "macro": None},
+               "xor": {"xor_mean": 1.5, "log2_actions_after": 3.25},
+               "counts": {"test_transitions": 7, "test_known": 0,
+                          "labels_without_train": 2}}
+        line = run._row_line(r, res, "test")
+        self.assertIn("| 7 (0) |", line)
+        self.assertIn("| 1.5 | 3.2 |", line)
+        self.assertEqual(line.count("|"), len(run._COLUMNS) + 1)
+
+
+class SegmentTests(unittest.TestCase):
+    def test_a_gap_of_more_than_one_frame_starts_a_segment(self):
+        ids = ["a/000000", "a/000001", "a/000003", "a/000004", "b/000000",
+               "b/000002"]
+        self.assertEqual(run._segments(ids),
+                         ["a#0", "a#0", "a#1", "a#1", "b#0", "b#1"])

@@ -23,6 +23,14 @@ class LabelTests(unittest.TestCase):
             f.write(text)
         return path
 
+    def test_the_default_folders_sit_under_the_repository_root(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        self.assertEqual(al.SSV2, os.path.join(root, "data", "video", "ssv2",
+                                               "raw"))
+        for path in (al.SSV2, al.HAVID_TEMPORAL, al.KIT_LABELS):
+            self.assertTrue(os.path.isabs(path), path)
+            self.assertTrue(path.startswith(root + os.sep), path)
+
     def test_se_template_of_each_clip(self):
         self.write("ssv2/train.json", json.dumps([{"id": "7", "template": "Putting [something] onto [something]"}]))
         self.write("ssv2/validation.json", json.dumps([{"id": "9", "template": "Pushing [something]"}]))

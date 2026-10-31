@@ -23,29 +23,59 @@ import numpy as np
 
 from metrics import successor as sp
 from metrics.action_labels import labels_for
-from metrics.sources import SEEDS, clip_of, load_source, read_split, row_split
+from metrics.liveness import distinct_latents
+from metrics.sources import SEEDS, clip_of, frame_of, load_source, \
+    read_split, row_split
 
 
 def _dead(latents):
-    """True when every row holds the same latent."""
-    return bool(len(np.unique(np.asarray(latents), axis=0)) <= 1)
+    """True when the rows hold one distinct latent or none.
+
+    "Dead" here means one distinct latent, as `metrics/liveness.py` counts
+    it. `tools/analysis/export_liveness.py` uses another rule: no bit on.
+    """
+    return distinct_latents(latents) <= 1
+
+
+def _segments(frame_ids):
+    """The clip key of each row for Det: `<clip>#<segment>`.
+
+    The segment number starts at 0 in each clip. It grows by 1 at each
+    frame gap, where the frame numbers of two rows differ by a value other
+    than 1 (spec 2.3). So no transition steps over a gap.
+    """
+    out, before, segment = [], None, 0
+    for fid in frame_ids:
+        clip, t = clip_of(fid), frame_of(fid)
+        if before is None or before[0] != clip:
+            segment = 0
+        elif t - before[1] != 1:
+            segment += 1
+        out.append("%s#%d" % (clip, segment))
+        before = (clip, t)
+    return out
 
 
 def _det(latents, frame_ids, split):
-    """Det of `metrics/m6_determinism.py` on the test rows, a diagnostic."""
+    """Det of `metrics/m6_determinism.py` on the test rows, a diagnostic.
+
+    Each clip splits at its frame gaps first, so Det sees the transitions
+    of spec 2.3 only.
+    """
     from metrics.m6_determinism import analyse
     rows = np.where(split == "test")[0]
-    clips = [clip_of(frame_ids[i]) for i in rows]
+    clips = _segments([frame_ids[i] for i in rows])
     return analyse(np.asarray(latents)[rows], clips).get("determinism")
 
 
 def _rows(source, tag, latents, frame_ids, labels, split, units, rules, det):
     det_value = _det(latents, frame_ids, split) if det else None
+    dead = _dead(latents)
     out = []
     for unit in units:
         for rule in rules:
             out.append({"source": source, "repeat_or_seed": tag, "unit": unit,
-                        "rule": rule, "dead": _dead(latents), "det": det_value,
+                        "rule": rule, "dead": dead, "det": det_value,
                         "result": sp.evaluate(latents, frame_ids, labels,
                                               split, unit, rule),
                         "result_test_val": sp.evaluate(
@@ -130,25 +160,33 @@ def _line(cells):
 
 
 def _row_line(r, res, clips):
-    """One table line of one row, for one clip set (test or test plus val)."""
-    c, x = res["counts"], res["xor"]
+    """One table line of one row, for one clip set (test or test plus val).
+
+    A row with no known test transition has no model numbers. It still
+    shows its transition counts, its applicability and its XOR numbers.
+    """
+    c, x = res["counts"], res.get("xor") or {}
     m, nc = res["model"], res["no_change"]
     flags = ",".join(f for f, on in (("dead", r["dead"]),) if on)
+    cells = [r["source"], r["repeat_or_seed"], r["unit"], r["rule"], clips]
+    if "test_transitions" in c and "test_known" in c:
+        cells.append("%d (%d)" % (c["test_transitions"], c["test_known"]))
+    else:
+        cells.append("-")
     if m is None:
-        cells = [r["source"], r["repeat_or_seed"], r["unit"], r["rule"], clips, 0]
-        cells += ["-"] * 12
-        cells += [c["labels_without_train"], _num(r["det"]), flags]
-        return _line(cells)
-    cells = [r["source"], r["repeat_or_seed"], r["unit"], r["rule"], clips,
-            "%d (%d)" % (c["test_transitions"], c["test_known"]),
-            _num(m["bit_error"]["micro"]), _num(m["bit_error"]["macro"]),
-            _num(nc["bit_error"]["micro"]),
-            _num(m["exact"]["micro"]), _num(nc["exact"]["micro"]),
-            _num(m["hits1"]["micro"]), _num(m["mrr"]["micro"]),
-            _num(m["stern"]["precision"]["micro"]), _num(m["stern"]["recall"]["micro"]),
-            _num(res["applicability_recall"]["micro"]),
-            _num(x["xor_mean"], "%.1f"), _num(x["log2_actions_after"], "%.1f"),
-            c["labels_without_train"], _num(r["det"]), flags]
+        cells += ["-"] * 9
+    else:
+        cells += [_num(m["bit_error"]["micro"]), _num(m["bit_error"]["macro"]),
+                  _num(nc["bit_error"]["micro"]),
+                  _num(m["exact"]["micro"]), _num(nc["exact"]["micro"]),
+                  _num(m["hits1"]["micro"]), _num(m["mrr"]["micro"]),
+                  _num(m["stern"]["precision"]["micro"]),
+                  _num(m["stern"]["recall"]["micro"])]
+    applicable = res.get("applicability_recall") or {}
+    cells += [_num(applicable.get("micro")),
+              _num(x.get("xor_mean"), "%.1f"),
+              _num(x.get("log2_actions_after"), "%.1f"),
+              c["labels_without_train"], _num(r["det"]), flags]
     return _line(cells)
 
 
