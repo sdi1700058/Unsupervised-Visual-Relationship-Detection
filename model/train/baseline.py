@@ -13,13 +13,22 @@ This module imports nothing from the `model` package, so it loads without Tensor
 import numpy as np
 
 EPSILON = 1e-7
+CHUNK = 1000
 
 
 def _scores(mean, states):
-    x = states.reshape(len(states), -1).astype(np.float64)
+    """Work through `states` in chunks of `CHUNK` rows to bound memory."""
+    flat = states.reshape(len(states), -1)
     p = np.clip(mean, EPSILON, 1.0 - EPSILON)
-    bce = -(x * np.log(p) + (1.0 - x) * np.log(1.0 - p))
-    return float(bce.mean()), float(np.square(x - mean).mean())
+    bce_sum = 0.0
+    mse_sum = 0.0
+    count = 0
+    for start in range(0, len(flat), CHUNK):
+        x = flat[start:start + CHUNK].astype(np.float64)
+        bce_sum += float((-(x * np.log(p) + (1.0 - x) * np.log(1.0 - p))).sum())
+        mse_sum += float(np.square(x - mean).sum())
+        count += x.size
+    return bce_sum / count, mse_sum / count
 
 
 def bce_floor(states):
@@ -29,23 +38,39 @@ def bce_floor(states):
     equalised and stretched into values between 0 and 1, so a perfect copy
     of a video state still scores this. Clipped as the network clips its
     prediction, so a target of exactly 0 or 1 adds about 1e-07 and not 0.
+    Works through the states in chunks of `CHUNK` rows to bound memory.
     Added 2026-10-05, plan notes/plans/2026-10-04-overfit-viability.md
     (archived, see workbench/ARCHIVE.md).
     """
-    x = np.clip(states.reshape(len(states), -1).astype(np.float64),
-                EPSILON, 1.0 - EPSILON)
-    return float((-(x * np.log(x) + (1.0 - x) * np.log(1.0 - x))).mean())
+    flat = states.reshape(len(states), -1)
+    total = 0.0
+    count = 0
+    for start in range(0, len(flat), CHUNK):
+        x = np.clip(flat[start:start + CHUNK].astype(np.float64),
+                    EPSILON, 1.0 - EPSILON)
+        total += float((-(x * np.log(x) + (1.0 - x) * np.log(1.0 - x))).sum())
+        count += x.size
+    return total / count
 
 
 def reconstruction_scores(states, reconstruction):
     """`{BCE, MSE}` of a reconstruction, scored as the network scores itself:
     the prediction clipped to [1e-7, 1 - 1e-7], averaged over features and
-    then over states. Added 2026-10-06, to score the test clips."""
-    x = states.reshape(len(states), -1).astype(np.float64)
-    y = reconstruction.reshape(len(reconstruction), -1).astype(np.float64)
-    p = np.clip(y, EPSILON, 1.0 - EPSILON)
-    bce = -(x * np.log(p) + (1.0 - x) * np.log(1.0 - p))
-    return {"BCE": float(bce.mean()), "MSE": float(np.square(x - y).mean())}
+    then over states. Works through the states in chunks of `CHUNK` rows
+    to bound memory. Added 2026-10-06, to score the test clips."""
+    x_flat = states.reshape(len(states), -1)
+    y_flat = reconstruction.reshape(len(reconstruction), -1)
+    bce_sum = 0.0
+    mse_sum = 0.0
+    count = 0
+    for start in range(0, len(x_flat), CHUNK):
+        x = x_flat[start:start + CHUNK].astype(np.float64)
+        y = y_flat[start:start + CHUNK].astype(np.float64)
+        p = np.clip(y, EPSILON, 1.0 - EPSILON)
+        bce_sum += float((-(x * np.log(p) + (1.0 - x) * np.log(1.0 - p))).sum())
+        mse_sum += float(np.square(x - y).sum())
+        count += x.size
+    return {"BCE": bce_sum / count, "MSE": mse_sum / count}
 
 
 def mean_baseline(train, val):

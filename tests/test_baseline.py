@@ -83,5 +83,97 @@ class TestBceFloor(unittest.TestCase):
         self.assertAlmostEqual(got["val_BCE_floor"], 0.0, places=5)
 
 
+class TestChunkedScoringMatchesWholeArrayFormulas(unittest.TestCase):
+    """Chunking must not change the numbers it returns, only the memory it uses.
+
+    Each test compares the chunked function against the original whole-array
+    formula. The reference formula is written again here, matching the
+    function before the chunked edit. The compared arrays are random states
+    of shape (2503, 3, 7) with values between 0 and 1. Added 2026-10-31, fix C1.
+    """
+
+    STATES_SHAPE = (2503, 3, 7)
+    SMALL_CHUNK = 100
+    LARGE_CHUNK = 10000
+
+    def setUp(self):
+        self._original_chunk = baseline.CHUNK
+        self.addCleanup(self._restore_chunk)
+        rng = np.random.RandomState(0)
+        self.states = rng.uniform(0.0, 1.0, size=self.STATES_SHAPE).astype(np.float32)
+        self.reconstruction = rng.uniform(0.0, 1.0, size=self.STATES_SHAPE).astype(np.float32)
+
+    def _restore_chunk(self):
+        baseline.CHUNK = self._original_chunk
+
+    def _assert_close(self, got, want):
+        self.assertTrue(np.isclose(got, want, rtol=1e-12, atol=0.0),
+                         "got {!r} want {!r}".format(got, want))
+
+    def _reference_scores(self, mean, states):
+        x = states.reshape(len(states), -1).astype(np.float64)
+        p = np.clip(mean, baseline.EPSILON, 1.0 - baseline.EPSILON)
+        bce = -(x * np.log(p) + (1.0 - x) * np.log(1.0 - p))
+        return float(bce.mean()), float(np.square(x - mean).mean())
+
+    def _reference_bce_floor(self, states):
+        x = np.clip(states.reshape(len(states), -1).astype(np.float64),
+                    baseline.EPSILON, 1.0 - baseline.EPSILON)
+        return float((-(x * np.log(x) + (1.0 - x) * np.log(1.0 - x))).mean())
+
+    def _reference_reconstruction_scores(self, states, reconstruction):
+        x = states.reshape(len(states), -1).astype(np.float64)
+        y = reconstruction.reshape(len(reconstruction), -1).astype(np.float64)
+        p = np.clip(y, baseline.EPSILON, 1.0 - baseline.EPSILON)
+        bce = -(x * np.log(p) + (1.0 - x) * np.log(1.0 - p))
+        return {"BCE": float(bce.mean()), "MSE": float(np.square(x - y).mean())}
+
+    def _check_reconstruction_scores(self, chunk):
+        baseline.CHUNK = chunk
+        got = baseline.reconstruction_scores(self.states, self.reconstruction)
+        want = self._reference_reconstruction_scores(self.states, self.reconstruction)
+        self._assert_close(got["BCE"], want["BCE"])
+        self._assert_close(got["MSE"], want["MSE"])
+
+    def _check_bce_floor(self, chunk):
+        baseline.CHUNK = chunk
+        got = baseline.bce_floor(self.states)
+        want = self._reference_bce_floor(self.states)
+        self._assert_close(got, want)
+
+    def _check_mean_baseline(self, chunk):
+        baseline.CHUNK = chunk
+        train = self.states
+        val = self.reconstruction
+        got = baseline.mean_baseline(train, val)
+        mean = train.reshape(len(train), -1).astype(np.float64).mean(axis=0)
+        want_train_bce, want_train_mse = self._reference_scores(mean, train)
+        want_val_bce, want_val_mse = self._reference_scores(mean, val)
+        self._assert_close(got["train_BCE"], want_train_bce)
+        self._assert_close(got["train_MSE"], want_train_mse)
+        self._assert_close(got["val_BCE"], want_val_bce)
+        self._assert_close(got["val_MSE"], want_val_mse)
+        self._assert_close(got["train_BCE_floor"], self._reference_bce_floor(train))
+        self._assert_close(got["val_BCE_floor"], self._reference_bce_floor(val))
+
+    def test_reconstruction_scores_matches_the_original_formula_with_a_chunk_smaller_than_the_states(self):
+        self._check_reconstruction_scores(self.SMALL_CHUNK)
+
+    def test_reconstruction_scores_matches_the_original_formula_with_a_chunk_larger_than_the_states(self):
+        self._check_reconstruction_scores(self.LARGE_CHUNK)
+
+    def test_bce_floor_matches_the_original_formula_with_a_chunk_smaller_than_the_states(self):
+        self._check_bce_floor(self.SMALL_CHUNK)
+
+    def test_bce_floor_matches_the_original_formula_with_a_chunk_larger_than_the_states(self):
+        self._check_bce_floor(self.LARGE_CHUNK)
+
+    def test_mean_baseline_matches_the_original_formula_with_a_chunk_smaller_than_the_states(self):
+        self._check_mean_baseline(self.SMALL_CHUNK)
+
+    def test_mean_baseline_matches_the_original_formula_with_a_chunk_larger_than_the_states(self):
+        self._check_mean_baseline(self.LARGE_CHUNK)
+
+
 if __name__ == "__main__":
     unittest.main()
