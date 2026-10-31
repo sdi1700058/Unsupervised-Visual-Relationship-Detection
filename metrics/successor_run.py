@@ -108,8 +108,8 @@ def table(result):
     """One Markdown table of the result."""
     head = ("| source | run | unit | rule | test (known) | bit error | no change | "
             "exact | no change | Hits@1 | MRR | Stern P | Stern R | "
-            "applicable | XOR mean | log2 actions | labels w/o train | flags |\n"
-            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+            "applicable | XOR mean | log2 actions | labels w/o train | Det (diagnostic) | flags |\n"
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
     if not result["rows"]:
         return "%s: no action labels, so -.\n" % result["dataset"]
     lines = []
@@ -118,11 +118,11 @@ def table(result):
         c, x = res["counts"], res["xor"]
         flags = ",".join(f for f, on in (("dead", r["dead"]),) if on)
         if m is None:
-            lines.append("| %s | %s | %s | %s | 0 | - | - | - | - | - | - | - | - | - | - | - | %d | %s |"
+            lines.append("| %s | %s | %s | %s | 0 | - | - | - | - | - | - | - | - | - | - | - | %d | %s | %s |"
                          % (r["source"], r["repeat_or_seed"], r["unit"], r["rule"],
-                            c["labels_without_train"], flags))
+                            c["labels_without_train"], _num(r["det"]), flags))
             continue
-        lines.append("| %s | %s | %s | %s | %d (%d) | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %d | %s |" % (
+        lines.append("| %s | %s | %s | %s | %d (%d) | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %d | %s | %s |" % (
             r["source"], r["repeat_or_seed"], r["unit"], r["rule"],
             c["test_transitions"], c["test_known"],
             _num(m["bit_error"]["micro"]), _num(nc["bit_error"]["micro"]),
@@ -131,7 +131,7 @@ def table(result):
             _num(m["stern"]["precision"]["micro"]), _num(m["stern"]["recall"]["micro"]),
             _num(res["applicability_recall"]["micro"]),
             _num(x["xor_mean"], "%.1f"), _num(x["log2_actions_after"], "%.1f"),
-            c["labels_without_train"], flags))
+            c["labels_without_train"], _num(r["det"]), flags))
     return head + "\n".join(lines) + "\n"
 
 
