@@ -19,12 +19,15 @@ categories, so the regime is oracle trajectory (VrdONE-oracle, 43.15).
   1.000. Any other value means that the harness is broken.
 - `frequency` gives each ordered pair of true tracks the 10 most frequent
   predicates of its category pair in the train clips. It sees no pixel.
-- `ridge` and `onetoone` name the model relations. A model relation is
-  (p, a, b): unit u binds slots a and b, and its bit (u, p) is on. The slot
-  map of the bake gives the tracks. `ridge` fits the ridge readout of
-  `predicate_probe.py` on the train clips. `onetoone` gives each FOSAE
-  predicate the one name that holds most often when the predicate holds,
-  on the train clips.
+- The routes name the model relations. A model relation is (p, a, b): unit
+  u binds slots a and b, and its bit (u, p) is on. The slot map of the bake
+  gives the tracks. `ridge` fits the ridge readout of `predicate_probe.py`
+  on the train clips. `m1_cv` gives each FOSAE predicate the name that
+  holds most often when it holds, on the train clips (many-to-one, Johnson
+  2007, cross-validated as in Gao and Johnson 2008). `m1_fit` fits the same
+  map on the clips that it scores. `one_to_one` gives each name to at most
+  one predicate (Hungarian method). `fosae_names` keeps the names `pred_<p>`
+  (choice b of the design), so its official numbers must be 0.
 
 **From frames to instances.** A name is on for a track pair at frame t when
 its score reaches the threshold of the name. Consecutive frames that are on
@@ -89,7 +92,8 @@ DATASETS = {
 }
 LADDER = ("se", "kit", "havid", "vidvrd")
 LABELS = {"se": "SE", "kit": "KIT", "havid": "HAV", "vidvrd": "VRD"}
-PREDICTORS = ("perfect", "frequency", "ridge", "onetoone")
+ROUTES = ("ridge", "m1_cv", "m1_fit", "one_to_one", "fosae_names")
+PREDICTORS = ("perfect", "frequency") + ROUTES
 CLIPSETS = ("test", "testval")
 NUM_SLOTS = 3
 TOP_K = 10
@@ -405,6 +409,7 @@ def read_export(path):
     Returns `{"model_name", "P", "clips"}`. `clips[c]` holds `frames`, the
     frame index t of each row, and the rows of `latents`, `bindings` and
     `gt_boxes`, in frame order. A row id has the form `<clip>/<t:06d>`.
+    `N` is the slot count of the bake, read from `gt_boxes`.
     """
     z = np.load(path)
     rows = defaultdict(list)
@@ -421,18 +426,30 @@ def read_export(path):
                        "bindings": bindings[index],
                        "gt_boxes": boxes[index]}
     return {"model_name": str(z["model_name"]), "P": int(z["P"]),
-            "clips": clips}
+            "N": int(np.asarray(z["gt_boxes"]).shape[1]), "clips": clips}
 
 
-def dataset_spec(name, root=ROOT):
-    """The export, truth directory and split file of one rung (report B.4)."""
-    export, truth = DATASETS[name]
-    export = os.path.join(root, EXPORTS, export)
-    model_name = str(np.load(export)["model_name"])
+def dataset_spec(name, root=ROOT, export=None, run=None, truth=None):
+    """The export, truth directory and split file of one dataset.
+
+    `export` and `run` name a learned export and the folder of its training
+    run, which holds `loaded_videos.json`. Without them the spec uses the
+    exports of 2026-10-11 and `RUNS`. `truth` replaces the truth directory
+    of `DATASETS`, for the VidVRD bake with the official test clips.
+    """
+    default, truth_dir = DATASETS[name]
+    if truth is not None:
+        truth_dir = truth
+    if export is None:
+        export = os.path.join(root, EXPORTS, default)
+        model_name = str(np.load(export)["model_name"])
+        split = os.path.join(root, RUNS, model_name, "loaded_videos.json")
+    elif run is None:
+        raise SystemExit("an export needs its run folder, for the split")
+    else:
+        split = os.path.join(run, "loaded_videos.json")
     return {"name": name, "export": export,
-            "truth": os.path.join(root, truth),
-            "split": os.path.join(root, RUNS, model_name,
-                                  "loaded_videos.json")}
+            "truth": os.path.join(root, truth_dir), "split": split}
 
 
 def track_of_slot(doc, num_slots=NUM_SLOTS):
@@ -460,7 +477,7 @@ def letterbox(box, width, height):
             px(box[2] * s + off_x, CANVAS_W), px(box[3] * s + off_y, CANVAS_H))
 
 
-def slot_box_mismatches(doc, clip):
+def slot_box_mismatches(doc, clip, num_slots=NUM_SLOTS):
     """`(checked, off)` for one clip.
 
     `checked` counts the slot boxes of the export that the slot map fills.
@@ -468,7 +485,7 @@ def slot_box_mismatches(doc, clip):
     letterboxed truth box of their track. `off` is 0 when the slot map of
     this module is the slot map of the bake.
     """
-    slots = slot_of_tid(doc, NUM_SLOTS)
+    slots = slot_of_tid(doc, num_slots)
     frames = _boxes_per_frame(doc)
     checked = off = 0
     for i, t in enumerate(clip["frames"]):
@@ -504,7 +521,7 @@ def relation_counts(latents, bindings, P, num_slots=NUM_SLOTS):
     return out
 
 
-def probe_rows(doc, clip, P, vocabulary=None):
+def probe_rows(doc, clip, P, vocabulary=None, num_slots=NUM_SLOTS):
     """The rows of the readouts for one clip.
 
     One row for each frame t of the export and each ordered pair of two
@@ -512,11 +529,11 @@ def probe_rows(doc, clip, P, vocabulary=None):
     `(keys, X, Y)`. `keys[i]` is `(t, subject tid, object tid)`. `X[i]`
     holds the P relation counts of the pair. `Y[i, v]` is 1 when the truth
     holds name `vocabulary[v]` on the pair at t. `Y` is None when
-    `vocabulary` is None.
+    `vocabulary` is None. `num_slots` is N, the slot count of the export.
     """
-    track = track_of_slot(doc)
+    track = track_of_slot(doc, num_slots)
     frames = _boxes_per_frame(doc)
-    counts = relation_counts(clip["latents"], clip["bindings"], P)
+    counts = relation_counts(clip["latents"], clip["bindings"], P, num_slots)
     keys, rows = [], []
     for i, t in enumerate(clip["frames"]):
         t = int(t)
@@ -611,6 +628,41 @@ def one_to_one_scores(X_eval, names, agreement, n_names):
     return scores, np.full(n_names, 1e-12)
 
 
+def one_to_one_assignment(X_train, Y_train):
+    """`(names, agreement)` with each true name on at most one predicate.
+
+    The assignment with the largest total agreement wins (the Hungarian
+    method, as in the clustering accuracy of Xie et al. 2016). A predicate
+    with no name, or with no shared row, gets -1 and agreement 0.
+    """
+    from scipy.optimize import linear_sum_assignment
+    on = (np.asarray(X_train) > 0).astype(np.float64)
+    together = on.T.dot(np.asarray(Y_train, dtype=np.float64))
+    names = np.full(on.shape[1], -1, dtype=int)
+    agreement = np.zeros(on.shape[1])
+    rows, cols = linear_sum_assignment(-together)
+    for p, v in zip(rows, cols):
+        if together[p, v] > 0:
+            names[p] = int(v)
+            agreement[p] = together[p, v] / on[:, p].sum()
+    return names, agreement
+
+
+def probe_matrices(docs, export, clips, vocabulary):
+    """`(X, Y, clip_of_row)` of the probe rows of `clips`, in clip order."""
+    P, N = export["P"], export["N"]
+    X_parts, Y_parts, owner = [], [], []
+    for clip in clips:
+        _, X, Y = probe_rows(docs[clip], export["clips"][clip], P,
+                             vocabulary, N)
+        X_parts.append(X)
+        Y_parts.append(Y)
+        owner += [clip] * len(X)
+    X = np.vstack(X_parts + [np.zeros((0, P))])
+    Y = np.vstack(Y_parts + [np.zeros((0, len(vocabulary)))])
+    return X, Y, np.array(owner)
+
+
 def frames_to_instances(doc, keys, scores, thresholds, vocabulary,
                         max_per_video=TOP_RETURNS):
     """The named relations of each frame, joined into relation instances.
@@ -656,21 +708,22 @@ def probe_predictions(docs, export, split, vocabulary, route,
                       alpha=RIDGE_ALPHA):
     """`(predictions by clip, diagnostics)` of one naming route.
 
-    `route` is `ridge` or `onetoone`. The readout fits on the rows of the
-    train clips. It predicts on the test clips and the validation clips.
+    `route` is one of `ROUTES`. `ridge`, `m1_cv` and `one_to_one` fit on the
+    rows of the train clips. `m1_fit` fits on the rows that it scores, the
+    test and validation clips. `fosae_names` keeps the names `pred_<p>`. All
+    routes predict on the test clips and the validation clips.
     """
-    P = export["P"]
-    X_parts, Y_parts = [], []
-    for clip in split["train"]:
-        _, X, Y = probe_rows(docs[clip], export["clips"][clip], P, vocabulary)
-        X_parts.append(X)
-        Y_parts.append(Y)
-    X_train = np.vstack(X_parts)
-    Y_train = np.vstack(Y_parts)
+    P, N = export["P"], export["N"]
+    X_train, Y_train, _ = probe_matrices(docs, export, split["train"],
+                                         vocabulary)
     held = split["test"] + split["val"]
-    rows = dict((clip, probe_rows(docs[clip], export["clips"][clip], P))
+    rows = dict((clip, probe_rows(docs[clip], export["clips"][clip], P,
+                                  vocabulary, N))
                 for clip in held)
     X_eval = np.vstack([rows[c][1] for c in held] + [np.zeros((0, P))])
+    Y_eval = np.vstack([rows[c][2] for c in held]
+                       + [np.zeros((0, len(vocabulary)))])
+    names_out = vocabulary
     diagnostics = {
         "route": route,
         "train_rows": int(len(X_train)),
@@ -684,8 +737,13 @@ def probe_predictions(docs, export, split, vocabulary, route,
             (name, float(thresholds[v]) if np.isfinite(thresholds[v])
              else None)
             for v, name in enumerate(vocabulary))
-    elif route == "onetoone":
-        names, agreement = one_to_one(X_train, Y_train)
+    elif route in ("m1_cv", "m1_fit", "one_to_one"):
+        if route == "m1_cv":
+            names, agreement = one_to_one(X_train, Y_train)
+        elif route == "m1_fit":
+            names, agreement = one_to_one(X_eval, Y_eval)
+        else:
+            names, agreement = one_to_one_assignment(X_train, Y_train)
         scores, thresholds = one_to_one_scores(X_eval, names, agreement,
                                                len(vocabulary))
         diagnostics["map"] = dict(
@@ -693,6 +751,10 @@ def probe_predictions(docs, export, split, vocabulary, route,
             for p, v in enumerate(names))
         diagnostics["agreement"] = dict(
             (str(p), float(a)) for p, a in enumerate(agreement))
+    elif route == "fosae_names":
+        names_out = ["pred_%d" % p for p in range(P)]
+        scores = X_eval
+        thresholds = np.full(P, 0.5)
     else:
         raise ValueError("unknown route %r" % (route,))
     predictions = {}
@@ -701,7 +763,7 @@ def probe_predictions(docs, export, split, vocabulary, route,
         keys = rows[clip][0]
         hi = lo + len(keys)
         predictions[clip] = frames_to_instances(
-            docs[clip], keys, scores[lo:hi], thresholds, vocabulary)
+            docs[clip], keys, scores[lo:hi], thresholds, names_out)
         lo = hi
     return predictions, diagnostics
 
@@ -777,7 +839,7 @@ def run_dataset(spec, out_dir, official, crosscheck=None):
             for c in held),
     }
     probe = {}
-    for route in ("ridge", "onetoone"):
+    for route in ROUTES:
         predictions[route], probe[route] = probe_predictions(
             docs, export, split, vocabulary, route)
 
@@ -832,7 +894,8 @@ def run_dataset(spec, out_dir, official, crosscheck=None):
     checked = off = 0
     for clip in clips:
         n_checked, n_off = slot_box_mismatches(docs[clip],
-                                               export["clips"][clip])
+                                               export["clips"][clip],
+                                               export["N"])
         checked += n_checked
         off += n_off
     stub = getattr(sys.modules.get("tqdm"), "__file__", None) is None
@@ -846,7 +909,7 @@ def run_dataset(spec, out_dir, official, crosscheck=None):
         "crosscheck": crosscheck[1] if crosscheck is not None else None,
         "tqdm": "stub" if stub else "package",
         "parameters": {"top_returns": TOP_RETURNS, "viou_threshold": 0.5,
-                       "top_k": TOP_K, "num_slots": NUM_SLOTS,
+                       "top_k": TOP_K, "num_slots": export["N"],
                        "ridge_alpha": RIDGE_ALPHA},
         "clips": dict((k, len(v)) for k, v in split.items()),
         "test_clips": split["test"],
@@ -940,7 +1003,7 @@ def markdown_tables(out_dir):
                        % (label, check["perfect_uncut_mAP"], label))
             continue
         floor = _row(m, "test", "frequency")["official"]["mAP"]
-        for route in ("ridge", "onetoone"):
+        for route in ("ridge", "m1_cv", "m1_fit", "one_to_one"):
             got = _row(m, "test", route)["official"]["mAP"]
             if got <= floor:
                 out.append("- %s, %s: mAP %.4f, at or below frequency %.4f. "
@@ -951,16 +1014,24 @@ def markdown_tables(out_dir):
                            "latent carries relation information that this "
                            "metric can see, with true box tracks."
                            % (label, route, got, floor))
+        got = _row(m, "test", "fosae_names")["official"]["mAP"]
+        out.append("- %s, fosae_names: mAP %.4f. Choice b expects 0."
+                   % (label, got))
     return "\n".join(out)
 
 
 # ------------------------------------------------------------- figures
 
 COLORS = {"perfect": "#52514e", "frequency": "#2a78d6", "ridge": "#eb6834",
-          "onetoone": "#1baf7a"}
-MARKERS = {"perfect": "D", "frequency": "s", "ridge": "o", "onetoone": "^"}
+          "m1_cv": "#1baf7a", "m1_fit": "#eda100", "one_to_one": "#e87ba4",
+          "fosae_names": "#4a3aa7"}
+MARKERS = {"perfect": "D", "frequency": "s", "ridge": "o", "m1_cv": "^",
+           "m1_fit": "v", "one_to_one": "P", "fosae_names": "X"}
 NAMES = {"perfect": "perfect, cut 200", "frequency": "frequency, no vision",
-         "ridge": "probe, ridge readout", "onetoone": "probe, one-to-one map"}
+         "ridge": "probe, ridge readout", "m1_cv": "M-1, fit on train",
+         "m1_fit": "M-1, fit on scored clips",
+         "one_to_one": "one-to-one, Hungarian",
+         "fosae_names": "FOSAE names pred_p"}
 
 
 def _frame(ax, ylabel):
@@ -1010,7 +1081,7 @@ def figures(out_dir, fig_dir):
     fig.savefig(paths[-1])
     plt.close(fig)
 
-    shown = ("frequency", "ridge", "onetoone")
+    shown = ("frequency", "ridge", "m1_cv")
     fig, axes = plt.subplots(1, len(names), figsize=(2.3 * len(names), 3.4),
                              dpi=150, sharey=True, squeeze=False)
     for ax, name in zip(axes[0], names):
@@ -1072,6 +1143,9 @@ def main(argv=None):
                     help="print tables C.1 to C.3 from the metrics in --out")
     ap.add_argument("--figures", metavar="DIR",
                     help="draw the PNG figures from the metrics in --out")
+    ap.add_argument("--export", help="a learned export; needs --run")
+    ap.add_argument("--run", help="the training run folder of --export")
+    ap.add_argument("--truth", help="a truth folder instead of the default")
     args = ap.parse_args(argv)
     if args.figures:
         for path in figures(args.out, args.figures):
@@ -1084,8 +1158,9 @@ def main(argv=None):
         ap.error("--dataset is necessary to score a rung")
     official = pinned_evaluator(OFFICIAL)
     crosscheck = pinned_evaluator(CROSSCHECK)
-    metrics = run_dataset(dataset_spec(args.dataset), args.out, official,
-                          crosscheck)
+    spec = dataset_spec(args.dataset, export=args.export, run=args.run,
+                        truth=args.truth)
+    metrics = run_dataset(spec, args.out, official, crosscheck)
     for row in metrics["rows"]:
         o = row["official"]
         print("%-4s %-8s %-10s mAP %.4f  R@50 %.4f  R@100 %.4f  P@1 %.4f  "

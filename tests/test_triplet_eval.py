@@ -461,12 +461,13 @@ class TestProbePredictions(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
         spec = _toy_rung(tmp)
+        self.spec_export = spec["export"]
         self.split = te.read_split(spec["split"])
         self.export = te.read_export(spec["export"])
         self.docs = dict((c, _doc(c)) for c in self.export["clips"])
 
-    def test_both_routes_recover_the_true_instance(self):
-        for route in ("ridge", "onetoone"):
+    def test_the_routes_recover_the_true_instance(self):
+        for route in ("ridge", "m1_cv", "m1_fit", "one_to_one"):
             pred, diag = te.probe_predictions(self.docs, self.export,
                                               self.split, ["on"], route)
             self.assertEqual(sorted(pred), ["s1", "v1"])
@@ -476,16 +477,50 @@ class TestProbePredictions(unittest.TestCase):
             self.assertEqual(diag["train_rows"], 60)
             self.assertEqual(diag["train_positives"], {"on": 12})
 
-    def test_the_one_to_one_map_is_in_the_diagnostics(self):
+    def test_the_m1_map_is_in_the_diagnostics(self):
         _, diag = te.probe_predictions(self.docs, self.export, self.split,
-                                       ["on"], "onetoone")
+                                       ["on"], "m1_cv")
         self.assertEqual(diag["map"], {"0": "on", "1": None})
         self.assertEqual(diag["agreement"]["0"], 1.0)
+
+    def test_fosae_names_keep_the_numbered_names(self):
+        pred, _ = te.probe_predictions(self.docs, self.export, self.split,
+                                       ["on"], "fosae_names")
+        names = set(p["triplet"][1] for c in pred for p in pred[c])
+        self.assertTrue(names)
+        self.assertTrue(all(n.startswith("pred_") for n in names))
+
+    def test_the_export_gives_n(self):
+        self.assertEqual(self.export["N"],
+                         np.load(self.spec_export)["gt_boxes"].shape[1])
 
     def test_an_unknown_route_is_refused(self):
         with self.assertRaises(ValueError):
             te.probe_predictions(self.docs, self.export, self.split, ["on"],
                                  "vlm")
+
+
+class TestOneToOneAssignment(unittest.TestCase):
+
+    def test_each_name_goes_to_at_most_one_predicate(self):
+        X = np.array([[1, 1, 0], [1, 1, 0], [0, 0, 1]], dtype=float)
+        Y = np.array([[1, 0], [1, 0], [0, 1]], dtype=float)
+        names, agreement = te.one_to_one_assignment(X, Y)
+        self.assertEqual(sorted(v for v in names if v >= 0), [0, 1])
+        self.assertEqual(names[2], 1)
+        self.assertEqual(agreement[2], 1.0)
+
+
+class TestDatasetSpec(unittest.TestCase):
+
+    def test_an_export_and_a_run_give_the_split_of_the_run(self):
+        spec = te.dataset_spec("se", export="/x/e.npz", run="/r/run")
+        self.assertEqual(spec["export"], "/x/e.npz")
+        self.assertEqual(spec["split"], "/r/run/loaded_videos.json")
+
+    def test_an_export_without_a_run_stops(self):
+        with self.assertRaises(SystemExit):
+            te.dataset_spec("se", export="/x/e.npz")
 
 
 # ------------------------------------------------------- the whole run
@@ -518,10 +553,14 @@ class TestRunDataset(unittest.TestCase):
             self.assertEqual(check["perfect_cut_expected"], 1.0)
             self.assertEqual(check["clips_over_200"], 0)
 
-    def test_perfect_and_both_probes_find_the_one_instance(self):
-        for predictor in ("perfect", "ridge", "onetoone"):
+    def test_perfect_and_the_routes_find_the_one_instance(self):
+        for predictor in ("perfect", "ridge", "m1_cv", "m1_fit", "one_to_one"):
             self.assertEqual(self.row("test", predictor)["official"]["mAP"],
                              1.0, predictor)
+
+    def test_fosae_names_score_zero(self):
+        self.assertEqual(self.row("test", "fosae_names")["official"]["mAP"],
+                         0.0)
 
     def test_frequency_misses_on_time_and_ties_on_names(self):
         # Frequency covers frames [0, 10) and the truth [2, 6): vIoU 0.4.
@@ -565,7 +604,7 @@ class TestRunDataset(unittest.TestCase):
         self.assertEqual(m["truth_dropped"], 0)
         self.assertEqual(m["vocabulary"], ["on"])
         self.assertIn(m["tqdm"], ("stub", "package"))
-        self.assertEqual(len(m["rows"]), 8)
+        self.assertEqual(len(m["rows"]), 2 * len(te.PREDICTORS))
 
     def test_the_tables_hold_every_row(self):
         text = te.markdown_tables(self.out)
