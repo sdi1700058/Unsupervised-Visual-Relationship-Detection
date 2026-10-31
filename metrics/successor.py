@@ -117,3 +117,146 @@ def hypercube(n_bits=12, n_actions=6, n_transitions=600, seed=0):
             split.append("train" if k < cut else "test")
     return (np.array(z, dtype=np.int8), f, np.array(lab, dtype=str),
             np.array(split))
+
+
+def effect_counts(z0, z1, z_hat):
+    """Per transition `(tp, fp, fn)` of Stern et al. 2025.
+
+    A changed bit is one new literal. TP counts the bits that both the model
+    and the data change, FP the bits that only the model changes, FN the bits
+    that only the data changes.
+    """
+    cm, c = z_hat != z0, z1 != z0
+    return (cm & c).sum(axis=1), (cm & ~c).sum(axis=1), (c & ~cm).sum(axis=1)
+
+
+def stern_pr(tp, fp, fn):
+    """`(precision, recall)` from summed counts.
+
+    Stern et al. set P = 1 and R = 0 when TP + FP = 0. We set R = 1 when
+    TP + FN = 0 and TP + FP > 0, because nothing changed to recall.
+    """
+    if tp + fp == 0:
+        return 1.0, 0.0
+    precision = tp / float(tp + fp)
+    recall = 1.0 if tp + fn == 0 else tp / float(tp + fn)
+    return precision, recall
+
+
+def applicable(z0, act, effects):
+    """True where z0 holds every fixed literal of the precondition of its action."""
+    out = np.zeros(len(z0), dtype=bool)
+    for i, a in enumerate(act):
+        e = effects.get(str(a))
+        if e is not None:
+            fixed = e[2] >= 0
+            out[i] = bool((z0[i][fixed] == e[2][fixed]).all())
+    return out
+
+
+def ranks(z_hat, z1, candidates, chunk=512):
+    """The rank of each true successor among the candidate latents.
+
+    The distance is the Hamming distance. Each candidate closer than the
+    truth adds 1, and each other candidate at the same distance adds one
+    half. Each true successor must be one of the candidates.
+    """
+    cand = candidates.astype(np.float32)
+    width = cand.shape[1]
+    out = np.empty(len(z_hat))
+    for s in range(0, len(z_hat), chunk):
+        zh = z_hat[s:s + chunk].astype(np.float32)
+        zt = z1[s:s + chunk].astype(np.float32)
+        d = width - (zh.dot(cand.T) + (1 - zh).dot((1 - cand).T))
+        dt = width - ((zh * zt).sum(axis=1) + ((1 - zh) * (1 - zt)).sum(axis=1))
+        closer = (d < dt[:, None] - 0.5).sum(axis=1)
+        ties = (np.abs(d - dt[:, None]) < 0.5).sum(axis=1) - 1
+        out[s:s + chunk] = 1 + closer + 0.5 * ties
+    return out
+
+
+def xor_summary(effects):
+    """The XOR bits of each action and the worst-case action count after
+    compilation, as a base-2 logarithm (Latplan section 10.6, adapted)."""
+    x = np.array([int((e[0] & e[1]).sum()) for e in effects.values()])
+    if len(x) == 0:
+        return {"xor_mean": None, "xor_max": None,
+                "log2_actions_after": None, "n_actions": 0}
+    top = x.max()
+    log2_after = float(top + np.log2(np.sum(2.0 ** (x - top))))
+    return {"xor_mean": float(x.mean()), "xor_max": int(top),
+            "log2_actions_after": log2_after, "n_actions": int(len(x))}
+
+
+def _both(values, act):
+    """`{"micro": mean over items, "macro": mean over the means of each action}`."""
+    values = np.asarray(values, dtype=float)
+    if len(values) == 0:
+        return {"micro": None, "macro": None}
+    means = [values[act == a].mean() for a in np.unique(act)]
+    return {"micro": float(values.mean()), "macro": float(np.mean(means))}
+
+
+def _stern(tp, fp, fn, act):
+    """Stern precision and recall from the sums, and the mean over actions."""
+    p, r = stern_pr(int(tp.sum()), int(fp.sum()), int(fn.sum()))
+    per = [stern_pr(int(tp[act == a].sum()), int(fp[act == a].sum()),
+                    int(fn[act == a].sum())) for a in np.unique(act)]
+    vacuous = sum(1 for a in np.unique(act)
+                  if tp[act == a].sum() + fp[act == a].sum() == 0
+                  and tp[act == a].sum() + fn[act == a].sum() == 0)
+    return {"precision": {"micro": p, "macro": float(np.mean([q[0] for q in per]))},
+            "recall": {"micro": r, "macro": float(np.mean([q[1] for q in per]))},
+            "vacuous_actions": int(vacuous)}
+
+
+def _scores(z0, z1, z_hat, act, candidates):
+    """Every number of one prediction on the known test transitions."""
+    if len(z0) == 0:
+        return None
+    tp, fp, fn = effect_counts(z0, z1, z_hat)
+    rk = ranks(z_hat, z1, candidates)
+    return {"bit_error": _both(np.abs(z_hat.astype(int) - z1).mean(axis=1), act),
+            "exact": _both((z_hat == z1).all(axis=1), act),
+            "hits1": _both(rk == 1, act),
+            "mrr": _both(1.0 / rk, act),
+            "stern": _stern(tp, fp, fn, act)}
+
+
+def evaluate(latents, frame_ids, labels, split, unit, rule,
+             test_splits=("test",)):
+    """Every number of spec 5.1 for one source, one unit and one rule.
+
+    `split` holds the split of each row. Effects fit on the train rows. The
+    model and the no-change prediction are scored on the test rows. The keys
+    are `model`, `no_change`, `state_difference`, `applicability_recall`,
+    `xor` and `counts`.
+    """
+    z = np.asarray(latents).astype(np.int8)
+    pre, suc, act = TRANSITIONS[unit](frame_ids, labels)
+    train = split[pre] == "train"
+    test = np.isin(split[pre], test_splits)
+    effects = learn_effects(z[pre[train]], z[suc[train]], act[train], rule)
+    z0, z1, a = z[pre[test]], z[suc[test]], act[test]
+    z_hat, known = predict(z0, a, effects)
+    test_rows = np.isin(split, test_splits)
+    candidates = np.unique(z[test_rows], axis=0)
+    k0, k1, kh, ka = z0[known], z1[known], z_hat[known], a[known]
+    train_counts = np.array([e[3] for e in effects.values()])
+    return {
+        "model": _scores(k0, k1, kh, ka, candidates),
+        "no_change": _scores(k0, k1, k0, ka, candidates),
+        "state_difference": _both(np.abs(k0.astype(int) - k1).mean(axis=1), ka),
+        "applicability_recall": _both(applicable(k0, ka, effects), ka),
+        "xor": xor_summary(effects),
+        "counts": {
+            "train_transitions": int(train.sum()),
+            "test_transitions": int(test.sum()),
+            "test_known": int(known.sum()),
+            "labels_without_train": int(len(set(a[~known]))),
+            "test_without_train": int((~known).sum()),
+            "actions_1_train": int((train_counts == 1).sum()),
+            "actions_2_to_4_train": int(((train_counts >= 2) & (train_counts <= 4)).sum()),
+            "actions_5_or_more_train": int((train_counts >= 5).sum()),
+        },
+    }
