@@ -843,6 +843,29 @@ def run_dataset(spec, out_dir, official, crosscheck=None):
         predictions[route], probe[route] = probe_predictions(
             docs, export, split, vocabulary, route)
 
+    from metrics import naming
+    X_tr, Y_tr, c_tr = probe_matrices(docs, export, split["train"], vocabulary)
+    X_te, Y_te, _ = probe_matrices(docs, export, split["test"], vocabulary)
+    m1, _ = one_to_one(X_tr, Y_tr)
+    pred_of_name, coverage = naming.true_name_direction(X_tr, Y_tr)
+    naming_block = {
+        "m1_cv_map": dict((str(p), vocabulary[v] if v >= 0 else None)
+                          for p, v in enumerate(m1)),
+        "lift_test": dict((str(p), None if np.isnan(x) else float(x))
+                          for p, x in enumerate(naming.lift(X_te, Y_te, m1))),
+        "shuffle_train": dict((str(p), r) for p, r in
+                              naming.shuffle_test(X_tr, Y_tr, c_tr, m1).items()),
+        "stability_train": naming.stability(X_tr, Y_tr, c_tr, one_to_one),
+        "true_name_map": dict((vocabulary[v], int(p))
+                              for v, p in enumerate(pred_of_name)),
+        "true_name_coverage_train": dict((vocabulary[v], float(x))
+                                         for v, x in enumerate(coverage)),
+        "true_name_test": naming.name_scores(X_te, Y_te, pred_of_name),
+    }
+    naming_block["true_name_test"]["per_name"] = dict(
+        (vocabulary[v], s)
+        for v, s in naming_block["true_name_test"]["per_name"].items())
+
     if not os.path.isdir(out_dir):
         os.makedirs(out_dir)
     files = {}
@@ -919,6 +942,7 @@ def run_dataset(spec, out_dir, official, crosscheck=None):
         "slot_boxes": {"checked": checked, "off_by_more_than_1px": off},
         "self_check": self_check,
         "probe": probe,
+        "naming": naming_block,
         "rows": rows,
     }
     with open(os.path.join(out_dir, "metrics_%s.json" % name), "w") as f:
