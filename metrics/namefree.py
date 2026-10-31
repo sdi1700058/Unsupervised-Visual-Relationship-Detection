@@ -108,8 +108,7 @@ def frame_matching(docs, export, clips):
     at that frame. `relation_match.clean` keeps each pair once and drops
     self-pairs. Both scores are averaged over the frames with a true pair.
     """
-    from metrics.triplet_eval import _boxes_per_frame, relation_counts, \
-        track_of_slot
+    from metrics.triplet_eval import relation_counts, track_of_slot
     P, N = export["P"], export["N"]
     mean_sim, coverage = [], []
     for clip in clips:
