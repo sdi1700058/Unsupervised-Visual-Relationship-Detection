@@ -40,13 +40,18 @@ back.
 - `frequency`: the train count of a class when a track of its subject
   category and another track of its object category have a box at t, else 0.
 - `ridge`, `m1_cv` and `one_to_one`: the readouts of `triplet_eval.py`,
-  fitted on the train clips. The score of a class at t is the largest
-  readout score of its predicate name over the slot pairs at t whose tracks
-  have its two categories. A class with no such pair gets a floor below
-  every readout score. The raw score is used, with no threshold, because
-  AP ranks.
+  fitted on the train clips. `m1_fit` fits the M-1 map on the test clips,
+  the headline set, and the test and validation row uses that map.
+  The score of a class at t is the largest readout score of its predicate
+  name over the slot pairs at t. The tracks of such a pair have the two
+  categories of the class. A class with no such pair gets a floor below
+  every readout score. The predictor uses the raw score, with no
+  threshold, because AP ranks.
 - `fosae_any`: the number of predicates on for each pair, with no name.
-  Only the components i, t and it apply to it.
+- `presence`: 1 for every class of each pair of present tracks. It is the
+  baseline that `fosae_any` must beat.
+- The components ivt, v and iv hold the predicate. For `fosae_any` and
+  `presence` they are null in the JSON file and `n/a` in the table.
 
     .venv-local/bin/python metrics/ivt_eval.py --dataset se \\
         --out workbench/eval/triplet/2026-10-25
@@ -70,8 +75,11 @@ from metrics import triplet_eval as te          # noqa: E402
 
 COMPONENTS = ("ivt", "i", "v", "t", "iv", "it")
 COLUMN = {"ivt": 0, "i": 1, "v": 2, "t": 3, "iv": 4, "it": 5}
-ROUTES = ("ridge", "m1_cv", "one_to_one", "fosae_any")
+ROUTES = ("ridge", "m1_cv", "m1_fit", "one_to_one", "fosae_any",
+          "presence")
 PREDICTORS = ("perfect", "frequency") + ROUTES
+NAMELESS = ("fosae_any", "presence")
+WITH_PREDICATE = ("ivt", "v", "iv")
 TOLERANCE = 1e-9
 
 
@@ -251,34 +259,50 @@ def frequency_scores(doc, frames, classes, prior):
     return out
 
 
-def readout_rows(rung, vocabulary, route):
+def held_rows(rung, vocabulary):
+    """`{clip: (keys, X, Y)}`: the probe rows of the test and val clips."""
+    split, export, docs = rung["split"], rung["export"], rung["docs"]
+    return dict((c, te.probe_rows(docs[c], export["clips"][c], export["P"],
+                                  vocabulary, export["N"]))
+                for c in split["test"] + split["val"])
+
+
+def readout_rows(rung, vocabulary, route, train=None, held=None):
     """`{clip: (keys, scores)}` of one readout, on the test and val clips.
 
-    The readouts of `triplet_eval.py`: `probe_rows` gives the rows.
-    `ridge_readout`, `one_to_one` or `one_to_one_assignment` with
-    `one_to_one_scores` gives the scores of `ridge`, `m1_cv` and
-    `one_to_one`, fitted on the rows of the train clips only. `fosae_any`
-    counts the predicates on for a pair, with no name.
+    The readouts of `triplet_eval.py`. `train` is `(X, Y)` of
+    `triplet_eval.probe_matrices` on the train clips, and `held` is
+    `held_rows`. A caller with several routes builds both once and gives
+    them to each route. `ridge_readout`, `one_to_one` or
+    `one_to_one_assignment` with `one_to_one_scores` gives the scores of
+    `ridge`, `m1_cv` and `one_to_one`, fitted on the train rows. `m1_fit`
+    fits `one_to_one` on the rows of the test clips. `fosae_any` counts the
+    predicates on for a pair, with no name. `presence` gives 1 to each name
+    of each pair.
     """
     split, export, docs = rung["split"], rung["export"], rung["docs"]
     P = export["P"]
-    X_parts, Y_parts = [], []
-    for clip in split["train"]:
-        _, X, Y = te.probe_rows(docs[clip], export["clips"][clip], P,
-                                vocabulary, export["N"])
-        X_parts.append(X)
-        Y_parts.append(Y)
-    X_train, Y_train = np.vstack(X_parts), np.vstack(Y_parts)
-    held = split["test"] + split["val"]
-    rows = dict((c, te.probe_rows(docs[c], export["clips"][c], P, None,
-                                  export["N"])[:2])
-                for c in held)
-    X_eval = np.vstack([rows[c][1] for c in held] + [np.zeros((0, P))])
+    if train is None:
+        train = te.probe_matrices(docs, export, split["train"],
+                                  vocabulary)[:2]
+    if held is None:
+        held = held_rows(rung, vocabulary)
+    X_train, Y_train = train
+    clips = split["test"] + split["val"]
+    X_eval = np.vstack([held[c][1] for c in clips] + [np.zeros((0, P))])
     if route == "ridge":
         scores, _ = te.ridge_readout(X_train, Y_train, X_eval)
-    elif route in ("m1_cv", "one_to_one"):
-        fit = te.one_to_one if route == "m1_cv" else te.one_to_one_assignment
-        names, agreement = fit(X_train, Y_train)
+    elif route in ("m1_cv", "m1_fit", "one_to_one"):
+        if route == "m1_cv":
+            names, agreement = te.one_to_one(X_train, Y_train)
+        elif route == "m1_fit":
+            X_test = np.vstack([held[c][1] for c in split["test"]]
+                               + [np.zeros((0, P))])
+            Y_test = np.vstack([held[c][2] for c in split["test"]]
+                               + [np.zeros((0, len(vocabulary)))])
+            names, agreement = te.one_to_one(X_test, Y_test)
+        else:
+            names, agreement = te.one_to_one_assignment(X_train, Y_train)
         scores, _ = te.one_to_one_scores(X_eval, names, agreement,
                                          len(vocabulary))
     elif route == "fosae_any":
@@ -286,11 +310,13 @@ def readout_rows(rung, vocabulary, route):
         # for the pair, so only the components i, t and it mean anything.
         scores = np.repeat((X_eval > 0).sum(axis=1, keepdims=True).astype(float),
                            len(vocabulary), axis=1)
+    elif route == "presence":
+        scores = np.ones((len(X_eval), len(vocabulary)))
     else:
         raise ValueError("unknown route %r" % (route,))
     out, lo = {}, 0
-    for clip in held:
-        keys = rows[clip][0]
+    for clip in clips:
+        keys = held[clip][0]
         out[clip] = (keys, scores[lo:lo + len(keys)])
         lo += len(keys)
     return out
@@ -333,7 +359,11 @@ def run_dataset(spec, out_dir):
     for clip in split["train"]:
         prior.count(docs[clip])
     vocabulary = sorted(prior.overall)
-    readouts = dict((route, readout_rows(rung, vocabulary, route))
+    train = te.probe_matrices(docs, rung["export"], split["train"],
+                              vocabulary)[:2]
+    held_probe = held_rows(rung, vocabulary)
+    readouts = dict((route, readout_rows(rung, vocabulary, route, train,
+                                         held_probe))
                     for route in ROUTES)
     floors = {}
     for route, rows in readouts.items():
@@ -363,6 +393,10 @@ def run_dataset(spec, out_dir):
             package = package_scores(pairs, table)
             own = own_scores(pairs, table)
             diff = largest_difference(package, own)
+            if predictor in NAMELESS:
+                for scored in (package, own):
+                    for component in WITH_PREDICATE:
+                        scored[component] = {"AP": None, "mAP": None}
             rows_out.append({
                 "clips": clipset, "predictor": predictor,
                 "n_clips": len(clips),
@@ -445,7 +479,8 @@ def main(argv=None):
     for r in metrics["rows"]:
         print("%-4s %-8s %-10s %s  diff %.1e" % (
             te.LABELS[args.dataset], r["clips"], r["predictor"],
-            "  ".join("%s %.4f" % (c, r["package"][c]["mAP"])
+            "  ".join("%s n/a" % c if r["package"][c]["mAP"] is None
+                      else "%s %.4f" % (c, r["package"][c]["mAP"])
                       for c in COMPONENTS), r["largest_difference"]))
     status = 0
     if not metrics["agree"]:

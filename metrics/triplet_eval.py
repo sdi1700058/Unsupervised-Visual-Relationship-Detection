@@ -26,9 +26,11 @@ categories, so the regime is oracle trajectory (VrdONE-oracle, 43.15).
   holds most often when it holds, on the train clips. This is the
   many-to-one map of Johnson 2007, cross-validated as in Gao and Johnson
   2008. `m1_fit` fits the same
-  map on the clips that it scores. `one_to_one` gives each name to at most
-  one predicate (Hungarian method). `fosae_names` keeps the names `pred_<p>`
-  (choice b of the design), so its official numbers must be 0.
+  map on the test clips, the headline set, and the test and validation row
+  uses that map. `one_to_one` gives each name to at most one predicate
+  (Hungarian method). `fosae_names` keeps the names `pred_<p>` (choice b of
+  the design), so its six official numbers must be 0. A number above 0
+  stops the run.
 
 **From frames to instances.** A name is on for a track pair at frame t when
 its score reaches the threshold of the name. Consecutive frames that are on
@@ -48,6 +50,7 @@ numpy and the standard library, Python 3.6. matplotlib only for --figures.
 
 import argparse
 import contextlib
+import datetime
 import importlib
 import io
 import json
@@ -91,6 +94,7 @@ DATASETS = {
               "data/video/ha_vid/vidvrd_format/annotations_roles"),
     "vidvrd": ("vidvrd_latents.npz", "data/video/vidvrd/annotations/train"),
 }
+OFFICIAL_TRUTH = {"vidvrd": "data/video/vidvrd/official/annotations"}
 LADDER = ("se", "kit", "havid", "vidvrd")
 LABELS = {"se": "SE", "kit": "KIT", "havid": "HAV", "vidvrd": "VRD"}
 ROUTES = ("ridge", "m1_cv", "m1_fit", "one_to_one", "fosae_names")
@@ -435,10 +439,15 @@ def dataset_spec(name, root=ROOT, export=None, run=None, truth=None):
 
     `export` and `run` name a learned export and the folder of its training
     run, which holds `loaded_videos.json`. Without them the spec uses the
-    exports of 2026-10-11 and `RUNS`. `truth` replaces the truth directory
-    of `DATASETS`, for the VidVRD bake with the official test clips.
+    exports of 2026-10-11 and `RUNS`. A run folder without an export stops.
+    `truth` replaces the truth directory of `DATASETS`. With an export and
+    no `truth`, VidVRD takes `OFFICIAL_TRUTH`, the official clips (spec 2.1).
     """
     default, truth_dir = DATASETS[name]
+    if export is None and run is not None:
+        raise SystemExit("a run folder needs its export, for the latents")
+    if export is not None and truth is None:
+        truth_dir = OFFICIAL_TRUTH.get(name, truth_dir)
     if truth is not None:
         truth_dir = truth
     if export is None:
@@ -716,9 +725,10 @@ def probe_predictions(docs, export, split, vocabulary, route,
     """`(predictions by clip, diagnostics)` of one naming route.
 
     `route` is one of `ROUTES`. `ridge`, `m1_cv` and `one_to_one` fit on the
-    rows of the train clips. `m1_fit` fits on the rows that it scores, the
-    test and validation clips. `fosae_names` keeps the names `pred_<p>`. All
-    routes predict on the test clips and the validation clips.
+    rows of the train clips. `m1_fit` fits on the rows of the test clips,
+    the headline set, and uses that map on the validation clips too.
+    `fosae_names` keeps the names `pred_<p>`. All routes predict on the test
+    clips and the validation clips.
     """
     P, N = export["P"], export["N"]
     X_train, Y_train, _ = probe_matrices(docs, export, split["train"],
@@ -748,7 +758,8 @@ def probe_predictions(docs, export, split, vocabulary, route,
         if route == "m1_cv":
             names, agreement = one_to_one(X_train, Y_train)
         elif route == "m1_fit":
-            names, agreement = one_to_one(X_eval, Y_eval)
+            n_test = sum(len(rows[c][0]) for c in split["test"])
+            names, agreement = one_to_one(X_eval[:n_test], Y_eval[:n_test])
         else:
             names, agreement = one_to_one_assignment(X_train, Y_train)
         scores, thresholds = one_to_one_scores(X_eval, names, agreement,
@@ -776,6 +787,31 @@ def probe_predictions(docs, export, split, vocabulary, route,
 
 
 # ------------------------------------------------------ files and the run
+
+OFFICIAL_KEYS = ("mAP", "R@50", "R@100", "P@1", "P@5", "P@10")
+
+
+def choice_b(name, rows, date=None):
+    """`{"all_zero": True, "date"}` when `fosae_names` scores 0 everywhere.
+
+    Spec 3.3: each of the six official numbers of `fosae_names` must be 0
+    on each clip set. A number above 0 raises SystemExit with the dataset,
+    the clip set, the number and the value, and the work stops.
+    """
+    for row in rows:
+        if row["predictor"] != "fosae_names":
+            continue
+        for key in OFFICIAL_KEYS:
+            value = row["official"][key]
+            if value > 0:
+                raise SystemExit("%s %s fosae_names %s = %.4f: choice b "
+                                 "expects 0, so the work stops until the "
+                                 "cause is known" % (name, row["clips"], key,
+                                                      value))
+    if date is None:
+        date = datetime.date.today().isoformat()
+    return {"all_zero": True, "date": date}
+
 
 def _jsonable(pred):
     """One prediction in the official form, with plain JSON types."""
@@ -877,7 +913,7 @@ def run_dataset(spec, out_dir, official, crosscheck=None):
     C_te, L_te = X_te > 0, Y_te > 0
     name_free = {
         "bcubed": namefree.bcubed_extended(C_te, L_te),
-        "v_measure_ari": namefree.vmeasure_ari(C_te, L_te),
+        "v_measure_ari": namefree.vmeasure_ari(X_te, L_te),
         "cpr_pcpr": namefree.cpr_pcpr(C_te, L_te),
         "matching_15_09": namefree.frame_matching(docs, export, split["test"]),
     }
@@ -930,6 +966,8 @@ def run_dataset(spec, out_dir, official, crosscheck=None):
                                          % (type(exc).__name__, exc)}
             rows.append(row)
 
+    choice = choice_b(name, rows)
+
     checked = off = 0
     for clip in clips:
         n_checked, n_off = slot_box_mismatches(docs[clip],
@@ -960,6 +998,7 @@ def run_dataset(spec, out_dir, official, crosscheck=None):
         "probe": probe,
         "naming": naming_block,
         "name_free": name_free,
+        "choice_b": choice,
         "rows": rows,
     }
     with open(os.path.join(out_dir, "metrics_%s.json" % name), "w") as f:
@@ -983,14 +1022,36 @@ def load_metrics(out_dir):
 
 
 def _row(metrics, clipset, predictor):
-    return [r for r in metrics["rows"]
-            if r["clips"] == clipset and r["predictor"] == predictor][0]
+    """The row of one clip set and one predictor, or None when it is absent.
+
+    A metrics file of an older run has no row for the newer predictors.
+    """
+    for r in metrics["rows"]:
+        if r["clips"] == clipset and r["predictor"] == predictor:
+            return r
+    return None
+
+
+def _shown(metrics, clipset):
+    """The rows of the report tables, in `PREDICTORS` order.
+
+    A predictor with no row drops. `fosae_names` drops when choice b found
+    six zeros (spec 3.3).
+    """
+    zero = (metrics.get("choice_b") or {}).get("all_zero") is True
+    out = []
+    for predictor in PREDICTORS:
+        r = _row(metrics, clipset, predictor)
+        if r is None or (zero and predictor == "fosae_names"):
+            continue
+        out.append(r)
+    return out
 
 
 def markdown_tables(out_dir):
     """Tables C.1 to C.3 of the report and the reading rules, applied."""
     metrics = load_metrics(out_dir)
-    keys = ("mAP", "R@50", "R@100", "P@1", "P@5", "P@10")
+    keys = OFFICIAL_KEYS
     out = ["**C.1 Self-check.**", "",
            "| dataset | clips | perfect, no cut | perfect, cut 200 "
            "| expected with cut | clips over 200 |",
@@ -1008,8 +1069,8 @@ def markdown_tables(out_dir):
             "|---|---|---|" + "---|" * len(keys) + "---|---|"]
     for clipset in CLIPSETS:
         for name, m in metrics.items():
-            for predictor in PREDICTORS:
-                r = _row(m, clipset, predictor)
+            for r in _shown(m, clipset):
+                predictor = r["predictor"]
                 out.append("| %s | %s | %s | %s | %d | %d |" % (
                     LABELS[name], clipset, predictor,
                     " | ".join("%.4f" % r["official"][k] for k in keys),
@@ -1023,8 +1084,8 @@ def markdown_tables(out_dir):
             "|---|---|---|" + "---|" * len(keys)]
     for clipset in CLIPSETS:
         for name, m in metrics.items():
-            for predictor in PREDICTORS:
-                r = _row(m, clipset, predictor)
+            for r in _shown(m, clipset):
+                predictor = r["predictor"]
                 cross = r.get("crosscheck") or {"error": "not run"}
                 if "error" in cross:
                     cells = " | ".join([cross["error"]] + [""] * 5)
@@ -1045,6 +1106,8 @@ def markdown_tables(out_dir):
             continue
         floor = _row(m, "test", "frequency")["official"]["mAP"]
         for route in ("ridge", "m1_cv", "m1_fit", "one_to_one"):
+            if _row(m, "test", route) is None:
+                continue
             got = _row(m, "test", route)["official"]["mAP"]
             if got <= floor:
                 out.append("- %s, %s: mAP %.4f, at or below frequency %.4f. "
@@ -1055,9 +1118,14 @@ def markdown_tables(out_dir):
                            "latent carries relation information that this "
                            "metric can see, with true box tracks."
                            % (label, route, got, floor))
-        got = _row(m, "test", "fosae_names")["official"]["mAP"]
-        out.append("- %s, fosae_names: mAP %.4f. Choice b expects 0."
-                   % (label, got))
+        choice = m.get("choice_b") or {}
+        if choice.get("all_zero") is True:
+            out.append("- %s: Choice b: all six official numbers are 0 "
+                       "(measured %s)." % (label, choice["date"]))
+        elif _row(m, "test", "fosae_names") is not None:
+            got = _row(m, "test", "fosae_names")["official"]["mAP"]
+            out.append("- %s, fosae_names: mAP %.4f. Choice b expects 0."
+                       % (label, got))
     return "\n".join(out)
 
 
@@ -1070,9 +1138,17 @@ MARKERS = {"perfect": "D", "frequency": "s", "ridge": "o", "m1_cv": "^",
            "m1_fit": "v", "one_to_one": "P", "fosae_names": "X"}
 NAMES = {"perfect": "perfect, cut 200", "frequency": "frequency, no vision",
          "ridge": "probe, ridge readout", "m1_cv": "M-1, fit on train",
-         "m1_fit": "M-1, fit on scored clips",
+         "m1_fit": "M-1, fit on test clips",
          "one_to_one": "one-to-one, Hungarian",
          "fosae_names": "FOSAE names pred_p"}
+
+
+def _ladder_offsets(n, half=0.4):
+    """The x offsets of n markers, centred on their tick, at most `half` off."""
+    if n < 2:
+        return [0.0] * n
+    width = 2.0 * half / (n - 1)
+    return [(k - (n - 1) / 2.0) * width for k in range(n)]
 
 
 def _frame(ax, ylabel):
@@ -1104,10 +1180,15 @@ def figures(out_dir, fig_dir):
     paths = []
 
     fig, ax = plt.subplots(figsize=(7.0, 4.0), dpi=150)
+    offsets = _ladder_offsets(len(PREDICTORS))
     for k, predictor in enumerate(PREDICTORS):
-        xs = [i + (k - 1.5) * 0.14 for i in range(len(names))]
-        ys = [_row(metrics[n], "test", predictor)["official"]["mAP"]
-              for n in names]
+        found = [(i, _row(metrics[n], "test", predictor))
+                 for i, n in enumerate(names)]
+        found = [(i, r) for i, r in found if r is not None]
+        if not found:
+            continue
+        xs = [i + offsets[k] for i, _r in found]
+        ys = [r["official"]["mAP"] for _i, r in found]
         ax.plot(xs, ys, linestyle="none", marker=MARKERS[predictor],
                 markersize=8, color=COLORS[predictor], label=NAMES[predictor])
     ax.set_xticks(range(len(names)))
@@ -1127,8 +1208,10 @@ def figures(out_dir, fig_dir):
                              dpi=150, sharey=True, squeeze=False)
     for ax, name in zip(axes[0], names):
         for k, predictor in enumerate(shown):
-            aps = sorted(_row(metrics[name], "test",
-                              predictor)["clip_ap"].values())
+            r = _row(metrics[name], "test", predictor)
+            if r is None:
+                continue
+            aps = sorted(r["clip_ap"].values())
             ax.plot([k] * len(aps), aps, linestyle="none",
                     marker=MARKERS[predictor], markersize=8,
                     color=COLORS[predictor], alpha=0.75)
@@ -1136,7 +1219,7 @@ def figures(out_dir, fig_dir):
         ax.set_xticklabels(["freq", "ridge", "M-1"])
         ax.set_xlim(-0.6, len(shown) - 0.4)
         ax.set_ylim(-0.03, 1.05)
-        n_clips = _row(metrics[name], "test", "ridge")["n_clips"]
+        n_clips = _row(metrics[name], "test", "perfect")["n_clips"]
         ax.set_title("%s, %d clips" % (LABELS[name], n_clips), fontsize=9)
         _frame(ax, "AP of one test clip" if ax is axes[0][0] else "")
     fig.tight_layout()
@@ -1153,8 +1236,10 @@ def figures(out_dir, fig_dir):
                     "%s %.2f" % (label, value), fontsize=7,
                     color="#52514e", ha="right")
         for k, predictor in enumerate(PREDICTORS):
-            y = 100.0 * _row(metrics["vidvrd"], "test",
-                             predictor)["official"]["mAP"]
+            r = _row(metrics["vidvrd"], "test", predictor)
+            if r is None:
+                continue
+            y = 100.0 * r["official"]["mAP"]
             ax.plot([k], [y], linestyle="none", marker=MARKERS[predictor],
                     markersize=9, color=COLORS[predictor])
             ax.text(k + 0.12, y, "%.2f" % y, fontsize=7, color="#0b0b0b",

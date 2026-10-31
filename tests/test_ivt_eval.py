@@ -17,6 +17,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -238,10 +239,29 @@ class TestRunDataset(unittest.TestCase):
     def test_both_readouts_find_on_and_miss_in(self):
         # "on" ranks its 4 frames first: AP 1. "in" has one score on
         # every frame: AP 3/10. The mean is 0.65.
-        for route in ("ridge", "m1_cv", "one_to_one"):
+        for route in ("ridge", "m1_cv", "m1_fit", "one_to_one"):
             got = self.row("test", route)["package"]["ivt"]
             np.testing.assert_allclose(got["AP"], [0.3, 1.0], atol=1e-12)
             self.assertAlmostEqual(got["mAP"], 0.65, places=12)
+
+    def test_the_routes_with_no_name_have_no_predicate_component(self):
+        for predictor in ("presence", "fosae_any"):
+            row = self.row("test", predictor)
+            for scorer in ("package", "own"):
+                for component in ("ivt", "v", "iv"):
+                    self.assertIsNone(row[scorer][component]["mAP"])
+                    self.assertIsNone(row[scorer][component]["AP"])
+                for component in ("i", "t", "it"):
+                    self.assertIsNotNone(row[scorer][component]["mAP"])
+        # Both tracks are present on every frame, so every class ties.
+        self.assertAlmostEqual(self.row("test", "presence")["package"]["i"]
+                               ["mAP"], 0.35, places=12)
+        text = ie.markdown_table(self.out)
+        self.assertIn("| SE | test | presence | n/a | ", text)
+        with open(os.path.join(self.out, "ivt_se.json")) as f:
+            m = json.load(f)
+        got = [r for r in m["rows"] if r["predictor"] == "fosae_any"][0]
+        self.assertIsNone(got["package"]["v"]["mAP"])
 
     def test_the_package_and_the_own_copy_agree_on_each_row(self):
         self.assertTrue(self.metrics["agree"])
@@ -260,6 +280,42 @@ class TestRunDataset(unittest.TestCase):
         text = ie.markdown_table(self.out)
         self.assertIn("| SE | test | perfect | 1.0000 | 1.0000 |", text)
         self.assertIn("| SE | testval | ridge | 0.6500 |", text)
+
+
+@NEED_IVT
+class TestRowsAreBuiltOnce(unittest.TestCase):
+
+    def test_each_clip_gives_its_probe_rows_once(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        spec = _ivt_rung(tmp)
+        with mock.patch.object(te, "probe_rows", wraps=te.probe_rows) as rows:
+            ie.run_dataset(spec, os.path.join(tmp, "out"))
+        # 3 train clips and 2 held clips, whatever the number of routes.
+        self.assertEqual(rows.call_count, 5)
+
+
+class TestReadoutRoutes(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        from metrics import frame_eval as fe
+        self.rung = fe.load_rung(_toy_rung(self.tmp))
+
+    def test_presence_scores_one_for_every_name_of_a_present_pair(self):
+        got = ie.readout_rows(self.rung, ["in", "on"], "presence")
+        keys, scores = got["s1"]
+        self.assertEqual(len(keys), 20)
+        self.assertEqual(scores.tolist(), [[1.0, 1.0]] * 20)
+
+    def test_m1_fit_fits_on_the_test_clips_only(self):
+        # The val clip holds "in" where the test clip holds "on". A fit on
+        # the test and val clips ties, and the tie goes to "in".
+        self.rung["docs"]["v1"] = _doc("v1", relations=((0, 1, "in", 2, 6),))
+        _, scores = ie.readout_rows(self.rung, ["in", "on"], "m1_fit")["s1"]
+        self.assertEqual(scores[:, 0].max(), 0.0)
+        self.assertEqual(scores[:, 1].max(), 1.0)
 
 
 class TestCommandLine(unittest.TestCase):

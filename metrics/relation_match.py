@@ -69,9 +69,9 @@ def _participants(relation, ordered):
 def clean(relations, ordered=False):
     """Each relation once, and no relation of one object with itself.
 
-    These are the two fixes of section 3.4 of the evaluation design: the
+    These are the two fixes of section 3.4 of the evaluation design. The
     scores divide by the size of the set of relations, not by the length of
-    a list, and a self-pair such as (n, n) is no relation between objects.
+    a list. A self-pair such as (n, n) is no relation between objects.
     """
     out, seen = [], set()
     for rel in relations:

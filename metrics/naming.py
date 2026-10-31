@@ -33,10 +33,11 @@ def true_name_direction(X, Y):
 def name_scores(X, Y, pred_of_name):
     """Precision, recall and F1 of each true name, and their weighted means.
 
-    For name v with rows g and the rows c of its predicate, the precision is
-    the share of c in g and the recall the share of g in c. The weights are
-    the sizes of g (Hassanzadeh et al. 2009, section 3.2). A name with no
-    predicate scores 0. The overall F1 is the harmonic mean of the means.
+    Name v holds on the rows g, and its predicate holds on the rows c. The
+    precision is the share of c in g, and the recall is the share of g in c.
+    The weights are the sizes of g (Hassanzadeh et al. 2009, section 3.2). A
+    name with no predicate scores 0. The overall F1 is the harmonic mean of
+    the means.
     """
     on = np.asarray(X) > 0
     Y = np.asarray(Y) > 0
@@ -78,22 +79,31 @@ def lift(X, Y, names):
     return out
 
 
-def shuffle_test(X, Y, clips, names, n=1000, seed=0, q=95):
+def shuffle_test(X, Y, clips, names, n=1000, seed=0, q=95, refit=True):
     """`{p: {"real", "threshold", "passed"}}` for each named predicate.
 
-    `real` is the share of the rows of p that hold its name. The rows of X
-    are shuffled inside each clip `n` times. `threshold` is the q-th
-    percentile of the shuffled shares, and a name passes above it.
+    `real` is the share of the rows of p that hold its name. The test
+    shuffles the rows of X inside each clip `n` times. With `refit`, each
+    shuffle names p again by the argmax over the names, as the M-1 map
+    does. The null share of p is then the largest share of any name on the
+    rows of p. `threshold` is the q-th percentile of the null shares, and a
+    name passes above it. Without `refit`, the null keeps the name of p.
     """
     on = np.asarray(X) > 0
     Yb = np.asarray(Y) > 0
+    Yf = Yb.astype(np.float64)
     clips = np.asarray(clips)
     groups = [np.where(clips == c)[0] for c in np.unique(clips)]
     named = [p for p, v in enumerate(names) if v >= 0 and on[:, p].any()]
+    sizes = on[:, named].sum(axis=0).astype(np.float64)
 
     def agree(o):
         return np.array([(o[:, p] & Yb[:, names[p]]).sum() / float(o[:, p].sum())
                          for p in named])
+
+    def best(o):
+        together = o[:, named].T.astype(np.float64).dot(Yf)
+        return together.max(axis=1) / sizes
 
     real = agree(on)
     rng = np.random.RandomState(seed)
@@ -102,7 +112,7 @@ def shuffle_test(X, Y, clips, names, n=1000, seed=0, q=95):
     for k in range(n):
         for g in groups:
             perm[g] = rng.permutation(g)
-        null[k] = agree(on[perm])
+        null[k] = best(on[perm]) if refit else agree(on[perm])
     out = {}
     for j, p in enumerate(named):
         thr = float(np.percentile(null[:, j], q))

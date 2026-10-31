@@ -44,6 +44,19 @@ class NamingTests(unittest.TestCase):
         out = naming.stability(Xp, Yp, clips, one_to_one)
         self.assertEqual(out, {"named_in_both": 2, "same": 1.0})
 
+    def test_shuffle_test_rarely_passes_independent_names(self):
+        # The code-review measured a pass rate of 18.5 % before the refit.
+        rng = np.random.RandomState(3)
+        clips = np.repeat(np.arange(50), 20)
+        Xi = (rng.rand(len(clips), 20) < 0.3).astype(float)
+        Yi = np.eye(5)[rng.randint(0, 5, len(clips))]
+        names, _ = one_to_one(Xi, Yi)
+        out = naming.shuffle_test(Xi, Yi, clips, names, n=200)
+        rate = np.mean([r["passed"] for r in out.values()])
+        self.assertLessEqual(rate, 0.10)
+        old = naming.shuffle_test(Xi, Yi, clips, names, n=200, refit=False)
+        self.assertGreater(np.mean([r["passed"] for r in old.values()]), 0.10)
+
 
 if __name__ == "__main__":
     unittest.main()

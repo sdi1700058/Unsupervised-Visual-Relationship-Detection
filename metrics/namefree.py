@@ -3,14 +3,15 @@
 Section 3.4 of `workbench/notes/plans/2026-10-30-evaluation-design.md`. A row
 is one frame and one ordered pair of two different slots. `C[i, p]` is True
 when predicate p is on in row i, and `L[i, v]` when true name v holds there.
-Rows with no true name are left out, as in Marcheggiani and Titov 2016.
+`X[i, p]` is the relation count of predicate p in row i. Rows with no true
+name are left out, as in Marcheggiani and Titov 2016.
 
 numpy, scikit-learn 0.24.2 and the standard library, Python 3.6.
 """
 
 import numpy as np
 
-from metrics.relation_match import clean, coverage_weighted_score, \
+from metrics.relation_match import coverage_weighted_score, \
     mean_matched_similarity
 
 
@@ -58,18 +59,29 @@ def bcubed_extended(C, L, chunk=2000):
     return {"precision": p, "recall": r, "f1": f1, "rows": int(w.sum())}
 
 
-def vmeasure_ari(C, L):
-    """V-measure and the adjusted Rand index (Simon et al. 2019, scikit-learn)
-    on the rows with exactly one predicate on and exactly one true name."""
+def vmeasure_ari(X, L):
+    """V-measure and the adjusted Rand index (Simon et al. 2019, scikit-learn).
+
+    The rows are those with exactly one true name and at least one
+    predicate on. The cluster of a row is its predicate with the largest
+    count in `X`, and a tie goes to the lowest index. `strict_rows` counts
+    the rows with exactly one predicate on and one true name, the count of
+    section 3.4.
+    """
     from sklearn.metrics import adjusted_rand_score, v_measure_score
-    C, L = _kept(C, L)
-    keep = (C.sum(axis=1) == 1) & (L.sum(axis=1) == 1)
+    X = np.asarray(X, dtype=np.float64)
+    L = np.asarray(L, dtype=bool)
+    one_name = L.sum(axis=1) == 1
+    on = X > 0
+    keep = one_name & on.any(axis=1)
+    strict = int((one_name & (on.sum(axis=1) == 1)).sum())
     if keep.sum() < 2:
-        return {"v_measure": None, "ari": None, "rows": int(keep.sum())}
-    pred, true = C[keep].argmax(axis=1), L[keep].argmax(axis=1)
+        return {"v_measure": None, "ari": None, "rows": int(keep.sum()),
+                "strict_rows": strict}
+    pred, true = X[keep].argmax(axis=1), L[keep].argmax(axis=1)
     return {"v_measure": float(v_measure_score(true, pred)),
             "ari": float(adjusted_rand_score(true, pred)),
-            "rows": int(keep.sum())}
+            "rows": int(keep.sum()), "strict_rows": strict}
 
 
 def cpr_pcpr(C, L):
@@ -100,37 +112,81 @@ def cpr_pcpr(C, L):
     return {"cpr": cpr, "pcpr": pcpr, "k_true": k, "k_clusters": kp}
 
 
+def _once(triples):
+    """Each triple once, in the first order of the list."""
+    out, seen = [], set()
+    for triple in triples:
+        if triple not in seen:
+            seen.add(triple)
+            out.append(triple)
+    return out
+
+
+def _scores(est, true):
+    """Both scores of one frame. The similarity uses the two tracks only."""
+    est_pairs = [(s, o) for _p, s, o in est]
+    true_pairs = [(s, o) for _p, s, o in true]
+    return (mean_matched_similarity(est_pairs, true_pairs),
+            coverage_weighted_score(est_pairs, true_pairs))
+
+
 def frame_matching(docs, export, clips):
     """The 15/09 matching of the supervisors on each frame, with the fixes.
 
-    The estimated relations of a frame are the ordered track pairs with any
-    predicate on. The true ones are the track pairs of the true relations
-    at that frame. `relation_match.clean` keeps each pair once and drops
-    self-pairs. Both scores are averaged over the frames with a true pair.
+    A relation is a triple (p, subject track, object track). THESIS-MODEL
+    A.4 defines the set of these triples, not a list of active bits. The estimated
+    relations of frame t are the triples (p, track[a], track[b]) with a != b
+    and a count above 0. Both tracks have a box at t. The true relations are
+    the triples of `triplet_eval.relation_instances` at t, with subject !=
+    object. Each triple counts once.
+
+    The similarity compares the participants of two triples, their two
+    tracks, as `relation_match.similarity` does. Each triple gives one
+    entry, so two predicates on one ordered pair are two relations. The
+    flood turns on every predicate on every ordered pair of slot tracks with
+    a box at t. Each score is the mean over the frames with a true relation.
     """
-    from metrics.triplet_eval import relation_counts, track_of_slot
+    from metrics.triplet_eval import _boxes_per_frame, relation_counts, \
+        relation_instances, track_of_slot
     P, N = export["P"], export["N"]
-    mean_sim, coverage = [], []
+    got = dict((k, []) for k in ("mean", "cover", "flood_mean",
+                                 "flood_cover"))
     for clip in clips:
         doc, rows = docs[clip], export["clips"][clip]
         track = track_of_slot(doc, N)
+        boxes = _boxes_per_frame(doc)
         counts = relation_counts(rows["latents"], rows["bindings"], P, N)
         truth = {}
-        for rel in doc.get("relation_instances", []):
-            for t in range(int(rel["begin_fid"]), int(rel["end_fid"])):
-                truth.setdefault(t, []).append((rel["subject_tid"],
-                                                rel["object_tid"]))
+        for inst in relation_instances(doc):
+            s, o = inst["subject_tid"], inst["object_tid"]
+            if s == o:
+                continue
+            for t in range(inst["duration"][0], inst["duration"][1]):
+                truth.setdefault(t, []).append((inst["triplet"][1], s, o))
         for i, t in enumerate(rows["frames"]):
-            true = clean(truth.get(int(t), []))
+            true = _once(truth.get(int(t), []))
             if not true:
                 continue
-            est = clean([(track[a], track[b]) for a in track for b in track
-                         if a != b and counts[i, a, b].sum() > 0])
-            mean_sim.append(mean_matched_similarity(est, true))
-            coverage.append(coverage_weighted_score(est, true))
-    if not coverage:
+            boxed = [a for a in sorted(track) if int(t) < len(boxes)
+                     and track[a] in boxes[int(t)]]
+            pairs = [(a, b) for a in boxed for b in boxed if a != b]
+            est = _once([(p, track[a], track[b]) for a, b in pairs
+                         for p in range(P) if counts[i, a, b, p] > 0])
+            flood = _once([(p, track[a], track[b]) for a, b in pairs
+                           for p in range(P)])
+            mean, cover = _scores(est, true)
+            flood_mean, flood_cover = _scores(flood, true)
+            got["mean"].append(mean)
+            got["cover"].append(cover)
+            got["flood_mean"].append(flood_mean)
+            got["flood_cover"].append(flood_cover)
+    if not got["cover"]:
         return {"frames": 0, "mean_matched_similarity": None,
-                "coverage_weighted_score": None}
-    return {"frames": len(coverage),
-            "mean_matched_similarity": float(np.mean(mean_sim)),
-            "coverage_weighted_score": float(np.mean(coverage))}
+                "coverage_weighted_score": None,
+                "flood_mean_matched_similarity": None,
+                "flood_coverage_weighted_score": None}
+    return {"frames": len(got["cover"]),
+            "mean_matched_similarity": float(np.mean(got["mean"])),
+            "coverage_weighted_score": float(np.mean(got["cover"])),
+            "flood_mean_matched_similarity": float(np.mean(got["flood_mean"])),
+            "flood_coverage_weighted_score": float(np.mean(got["flood_cover"]))}

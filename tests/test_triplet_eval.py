@@ -34,6 +34,11 @@ HAVE_CROSSCHECK = os.path.isfile(os.path.join(
 NEED_OFFICIAL = unittest.skipUnless(HAVE_OFFICIAL, "no official clone")
 NEED_BOTH = unittest.skipUnless(HAVE_OFFICIAL and HAVE_CROSSCHECK,
                                 "no evaluator clones")
+try:
+    import matplotlib  # noqa: F401
+    HAVE_MATPLOTLIB = True
+except ImportError:
+    HAVE_MATPLOTLIB = False
 
 HAND = (0, 0, 19, 19)
 CUP = (30, 30, 39, 39)
@@ -477,6 +482,15 @@ class TestProbePredictions(unittest.TestCase):
             self.assertEqual(diag["train_rows"], 60)
             self.assertEqual(diag["train_positives"], {"on": 12})
 
+    def test_m1_fit_fits_on_the_test_clips_only(self):
+        # The val clip holds "in" where the test clip holds "on". A fit on
+        # the test and val clips ties, and the tie goes to "in".
+        self.docs["v1"] = _doc("v1", relations=((0, 1, "in", 2, 6),))
+        _, diag = te.probe_predictions(self.docs, self.export, self.split,
+                                       ["in", "on"], "m1_fit")
+        self.assertEqual(diag["map"]["0"], "on")
+        self.assertEqual(diag["agreement"]["0"], 1.0)
+
     def test_the_m1_map_is_in_the_diagnostics(self):
         _, diag = te.probe_predictions(self.docs, self.export, self.split,
                                        ["on"], "m1_cv")
@@ -521,6 +535,19 @@ class TestDatasetSpec(unittest.TestCase):
     def test_an_export_without_a_run_stops(self):
         with self.assertRaises(SystemExit):
             te.dataset_spec("se", export="/x/e.npz")
+
+    def test_a_run_without_an_export_stops(self):
+        with self.assertRaises(SystemExit):
+            te.dataset_spec("se", run="/r/run")
+
+    def test_a_vidvrd_export_takes_the_official_truth(self):
+        spec = te.dataset_spec("vidvrd", root="/root", export="/x/e.npz",
+                               run="/r/run")
+        self.assertEqual(spec["truth"],
+                         "/root/data/video/vidvrd/official/annotations")
+        spec = te.dataset_spec("vidvrd", root="/root", export="/x/e.npz",
+                               run="/r/run", truth="t")
+        self.assertEqual(spec["truth"], "/root/t")
 
 
 # ------------------------------------------------------- the whole run
@@ -606,6 +633,15 @@ class TestRunDataset(unittest.TestCase):
         self.assertIn(m["tqdm"], ("stub", "package"))
         self.assertEqual(len(m["rows"]), 2 * len(te.PREDICTORS))
 
+    def test_choice_b_records_six_zeros_and_the_date(self):
+        got = self.metrics["choice_b"]
+        self.assertTrue(got["all_zero"])
+        self.assertRegex(got["date"], r"^\d{4}-\d{2}-\d{2}$")
+        text = te.markdown_tables(self.out)
+        self.assertNotIn("| fosae_names |", text)
+        self.assertIn("SE: Choice b: all six official numbers are 0 "
+                      "(measured %s)." % got["date"], text)
+
     def test_the_tables_hold_every_row(self):
         text = te.markdown_tables(self.out)
         self.assertIn("| SE | test | 1.0000 | 1.0000 | 1.0000 | 0 |", text)
@@ -613,6 +649,72 @@ class TestRunDataset(unittest.TestCase):
         self.assertIn("| SE | testval | frequency | +0.0000 |", text)
         self.assertIn("- SE, ridge: mAP 1.0000, above frequency 0.0000.",
                       text)
+
+
+@NEED_OFFICIAL
+class TestChoiceB(unittest.TestCase):
+
+    def test_a_fosae_name_above_zero_stops_the_run(self):
+        # The truth calls its predicate pred_0, so fosae_names hits it.
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        spec = _toy_rung(tmp)
+        for name in os.listdir(spec["truth"]):
+            with open(os.path.join(spec["truth"], name), "w") as f:
+                json.dump(_doc(name[:-len(".json")],
+                               relations=((0, 1, "pred_0", 2, 6),)), f)
+        with self.assertRaises(SystemExit) as caught:
+            te.run_dataset(spec, os.path.join(tmp, "out"),
+                           te.pinned_evaluator(te.OFFICIAL))
+        self.assertIn("se test fosae_names mAP", str(caught.exception))
+        self.assertFalse(os.path.exists(os.path.join(tmp, "out",
+                                                     "metrics_se.json")))
+
+
+def _old_metrics():
+    """A metrics file of 2026-10-25: no m1 routes, no fosae_names row."""
+    official = dict((k, 0.5) for k in ("mAP", "R@50", "R@100", "P@1",
+                                       "P@5", "P@10"))
+    rows = [{"clips": c, "predictor": p, "n_clips": 1, "n_instances": 1,
+             "official": dict(official), "crosscheck": dict(official),
+             "clip_ap": {"s1": 0.5}}
+            for c in te.CLIPSETS for p in ("perfect", "frequency", "ridge")]
+    check = {"perfect_uncut_mAP": 1.0, "perfect_cut_expected": 1.0,
+             "clips_over_200": 0, "pass": True}
+    return {"self_check": {"test": dict(check), "testval": dict(check)},
+            "rows": rows, "clips": {"test": 1}}
+
+
+class TestOldMetricsFiles(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        for name in ("se", "vidvrd"):
+            with open(os.path.join(self.tmp, "metrics_%s.json" % name),
+                      "w") as f:
+                json.dump(_old_metrics(), f)
+
+    def test_the_tables_skip_a_predictor_with_no_row(self):
+        text = te.markdown_tables(self.tmp)
+        self.assertIn("| SE | test | ridge | 0.5000 |", text)
+        self.assertNotIn("m1_cv", text)
+        self.assertNotIn("fosae_names", text)
+
+    @unittest.skipUnless(HAVE_MATPLOTLIB, "no matplotlib")
+    def test_the_figures_skip_a_predictor_with_no_row(self):
+        paths = te.figures(self.tmp, os.path.join(self.tmp, "fig"))
+        self.assertEqual(len(paths), 3)
+
+
+class TestLadderOffsets(unittest.TestCase):
+
+    def test_the_markers_sit_centred_within_0_4_of_their_tick(self):
+        got = te._ladder_offsets(len(te.PREDICTORS))
+        self.assertEqual(len(got), len(te.PREDICTORS))
+        self.assertAlmostEqual(sum(got), 0.0)
+        self.assertLessEqual(max(abs(x) for x in got), 0.4)
+        self.assertAlmostEqual(got[0], -got[-1])
 
 
 class TestRunRefusals(unittest.TestCase):
