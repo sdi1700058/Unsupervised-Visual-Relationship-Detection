@@ -3,9 +3,9 @@
 
 `planner/relation_oracle.py` writes one clip at a time, with the vocabulary of
 that clip and with source-pixel boxes. The evaluation needs one export for a
-dataset (spec section 2.1). This module uses one vocabulary for the dataset,
-takes the rows of the learned export, gives zero bits to a clip with no
-relation, and letterboxes the boxes to the 300 by 200 canvas.
+dataset (spec section 2.1). This module uses one vocabulary for the dataset
+and the rows of the learned export. A clip with no relation gets zero bits.
+It letterboxes the boxes to the 300 by 200 canvas.
 
     .venv-local/bin/python planner/oracle_source.py <annotation dir> \\
         <learned export.npz> <out.npz> [--max-objects 3]
