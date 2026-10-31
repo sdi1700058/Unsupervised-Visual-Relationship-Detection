@@ -1092,7 +1092,7 @@ def figures(out_dir, fig_dir):
                     marker=MARKERS[predictor], markersize=8,
                     color=COLORS[predictor], alpha=0.75)
         ax.set_xticks(range(len(shown)))
-        ax.set_xticklabels(["freq", "ridge", "1:1"])
+        ax.set_xticklabels(["freq", "ridge", "M-1"])
         ax.set_xlim(-0.6, len(shown) - 0.4)
         ax.set_ylim(-0.03, 1.05)
         n_clips = _row(metrics[name], "test", "ridge")["n_clips"]
@@ -1119,12 +1119,14 @@ def figures(out_dir, fig_dir):
             ax.text(k + 0.12, y, "%.2f" % y, fontsize=7, color="#0b0b0b",
                     va="center")
         ax.set_xticks(range(len(PREDICTORS)))
-        ax.set_xticklabels(["perfect", "frequency", "ridge", "1:1"])
+        ax.set_xticklabels(list(PREDICTORS), rotation=30, ha="right",
+                           fontsize=7)
         ax.set_xlim(-0.5, len(PREDICTORS) - 0.4)
         ax.set_ylim(0, 105)
         _frame(ax, "mAP, 0 to 100")
-        ax.set_title("VRD: 7 test clips from the VidVRD train split.\n"
-                     "The published rows use the 200 official test clips.",
+        ax.set_title("VRD: %d test clips.\n"
+                     "The published rows use the 200 official test clips."
+                     % metrics["vidvrd"]["clips"]["test"],
                      fontsize=8)
         fig.tight_layout()
         paths.append(os.path.join(fig_dir, "triplet-vidvrd-ladder.png"))
