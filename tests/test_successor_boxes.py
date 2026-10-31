@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -33,3 +34,18 @@ class BoxTests(unittest.TestCase):
             self.assertAlmostEqual(e["no_change"], 15.0)
         finally:
             shutil.rmtree(root)
+
+    def test_write_command_defaults_to_segment_and_union(self):
+        with mock.patch.object(sb, "write_predictions", return_value="p") as wp:
+            sb.main(["write", "--dataset", "se", "--export", "E.npz",
+                    "--run", "R", "--out", "O"])
+            wp.assert_called_once_with("se", "E.npz", "R", "O",
+                                       unit="segment", rule="union")
+
+    def test_write_command_forwards_unit_and_rule(self):
+        with mock.patch.object(sb, "write_predictions", return_value="p") as wp:
+            sb.main(["write", "--dataset", "se", "--export", "E.npz",
+                    "--run", "R", "--out", "O",
+                    "--unit", "neighbour", "--rule", "safe"])
+            wp.assert_called_once_with("se", "E.npz", "R", "O",
+                                       unit="neighbour", rule="safe")

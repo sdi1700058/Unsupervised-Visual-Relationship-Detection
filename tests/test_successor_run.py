@@ -41,9 +41,21 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(learned), len(sp.UNITS) * len(sp.RULES))
         self.assertEqual(learned[0]["result"]["model"]["exact"]["micro"], 1.0)
         self.assertIn("result_test_val", learned[0])
-        self.assertIn("| source |", run.table(res))
+        t = run.table(res)
+        self.assertIn("| source |", t)
+        self.assertIn("test+val", t)
+        self.assertIn("## Summary", t)
 
     def test_vidvrd_writes_a_dash(self):
         res = run.run("vidvrd", [(self.export, self.run_dir)], seeds=(0,))
         self.assertEqual(res["rows"], [])
         self.assertIn("-", run.table(res))
+
+    def test_second_pair_with_a_different_row_order_stops(self):
+        z, f, _lab, _split = sp.hypercube(n_transitions=120, seed=4)
+        export2 = os.path.join(self.root, "export2.npz")
+        np.savez(export2, latents=z, frame_ids=np.array(f[::-1]),
+                 bindings=np.zeros((len(z), 4, 2), dtype=np.int32))
+        with self.assertRaises(ValueError):
+            run.run("se", [(self.export, self.run_dir), (export2, self.run_dir)],
+                   seeds=(0,), labels=self.labels)

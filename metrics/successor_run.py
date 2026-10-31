@@ -54,13 +54,28 @@ def _rows(source, tag, latents, frame_ids, labels, split, units, rules, det):
     return out
 
 
-def _range(rows, source, key):
+def _range(rows, source, unit, rule, key):
+    """`{"lowest", "mean", "highest"}` of the micro value of `key`, test only."""
     vals = [r["result"]["model"][key]["micro"] for r in rows
-            if r["source"] == source and r["unit"] == "segment"
-            and r["rule"] == "union" and r["result"]["model"] is not None]
+            if r["source"] == source and r["unit"] == unit
+            and r["rule"] == rule and r["result"]["model"] is not None]
     if not vals:
         return None
     return {"lowest": min(vals), "mean": float(np.mean(vals)), "highest": max(vals)}
+
+
+def _summary(rows, units, rules):
+    """`{source: {unit: {rule: {key: range}}}}` for learned, R1 and R2."""
+    out = {}
+    for source in ("learned", "R1", "R2"):
+        out[source] = {}
+        for unit in units:
+            out[source][unit] = {}
+            for rule in rules:
+                out[source][unit][rule] = dict(
+                    (key, _range(rows, source, unit, rule, key))
+                    for key in ("bit_error", "exact", "hits1"))
+    return out
 
 
 def run(dataset, pairs, oracle=None, units=sp.UNITS, rules=sp.RULES,
@@ -77,6 +92,8 @@ def run(dataset, pairs, oracle=None, units=sp.UNITS, rules=sp.RULES,
     rows = result["rows"]
     for k, (export, run_dir) in enumerate(pairs):
         src = load_source(export, "learned")
+        if list(src["frame_ids"]) != frame_ids:
+            raise ValueError("the rows of %s differ from the first export" % export)
         split = row_split(list(src["frame_ids"]), read_split(run_dir))
         rows += _rows("learned", k + 1, src["latents"], list(src["frame_ids"]),
                       labels, split, units, rules, det)
@@ -94,9 +111,7 @@ def run(dataset, pairs, oracle=None, units=sp.UNITS, rules=sp.RULES,
                           split, units, rules, False)
     hz, hf, hl, hs = sp.hypercube()
     rows += _rows("hypercube", 0, hz, hf, hl, hs, units, rules, False)
-    for source in ("learned", "R1", "R2"):
-        result["summary"][source] = {"bit_error": _range(rows, source, "bit_error"),
-                                     "exact": _range(rows, source, "exact")}
+    result["summary"] = _summary(rows, units, rules)
     return result
 
 
@@ -104,35 +119,81 @@ def _num(x, fmt="%.3f"):
     return "-" if x is None else fmt % x
 
 
-def table(result):
-    """One Markdown table of the result."""
-    head = ("| source | run | unit | rule | test (known) | bit error | no change | "
-            "exact | no change | Hits@1 | MRR | Stern P | Stern R | "
-            "applicable | XOR mean | log2 actions | labels w/o train | Det (diagnostic) | flags |\n"
-            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
-    if not result["rows"]:
-        return "%s: no action labels, so -.\n" % result["dataset"]
-    lines = []
-    for r in result["rows"]:
-        res, m, nc = r["result"], r["result"]["model"], r["result"]["no_change"]
-        c, x = res["counts"], res["xor"]
-        flags = ",".join(f for f, on in (("dead", r["dead"]),) if on)
-        if m is None:
-            lines.append("| %s | %s | %s | %s | 0 | - | - | - | - | - | - | - | - | - | - | - | %d | %s | %s |"
-                         % (r["source"], r["repeat_or_seed"], r["unit"], r["rule"],
-                            c["labels_without_train"], _num(r["det"]), flags))
-            continue
-        lines.append("| %s | %s | %s | %s | %d (%d) | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %d | %s | %s |" % (
-            r["source"], r["repeat_or_seed"], r["unit"], r["rule"],
-            c["test_transitions"], c["test_known"],
-            _num(m["bit_error"]["micro"]), _num(nc["bit_error"]["micro"]),
+_COLUMNS = ("source", "run", "unit", "rule", "clips", "test (known)",
+            "bit error", "bit error macro", "no change", "exact", "no change",
+            "Hits@1", "MRR", "Stern P", "Stern R", "applicable", "XOR mean",
+            "log2 actions", "labels w/o train", "Det (diagnostic)", "flags")
+
+
+def _line(cells):
+    return "| " + " | ".join(str(c) for c in cells) + " |"
+
+
+def _row_line(r, res, clips):
+    """One table line of one row, for one clip set (test or test plus val)."""
+    c, x = res["counts"], res["xor"]
+    m, nc = res["model"], res["no_change"]
+    flags = ",".join(f for f, on in (("dead", r["dead"]),) if on)
+    if m is None:
+        cells = [r["source"], r["repeat_or_seed"], r["unit"], r["rule"], clips, 0]
+        cells += ["-"] * 12
+        cells += [c["labels_without_train"], _num(r["det"]), flags]
+        return _line(cells)
+    cells = [r["source"], r["repeat_or_seed"], r["unit"], r["rule"], clips,
+            "%d (%d)" % (c["test_transitions"], c["test_known"]),
+            _num(m["bit_error"]["micro"]), _num(m["bit_error"]["macro"]),
+            _num(nc["bit_error"]["micro"]),
             _num(m["exact"]["micro"]), _num(nc["exact"]["micro"]),
             _num(m["hits1"]["micro"]), _num(m["mrr"]["micro"]),
             _num(m["stern"]["precision"]["micro"]), _num(m["stern"]["recall"]["micro"]),
             _num(res["applicability_recall"]["micro"]),
             _num(x["xor_mean"], "%.1f"), _num(x["log2_actions_after"], "%.1f"),
-            c["labels_without_train"], _num(r["det"]), flags))
-    return head + "\n".join(lines) + "\n"
+            c["labels_without_train"], _num(r["det"]), flags]
+    return _line(cells)
+
+
+def _range_str(rng):
+    """One cell of the summary table, or a dash when the range is empty."""
+    if rng is None:
+        return "-"
+    return "%.3f / %.3f / %.3f" % (rng["lowest"], rng["mean"], rng["highest"])
+
+
+def _summary_table(summary):
+    """A small Markdown table: lowest, mean and highest of the test micro
+    bit error, exact share and Hits@1, for each source, unit and rule."""
+    cols = ("source", "unit", "rule", "bit error (low / mean / high)",
+            "exact (low / mean / high)", "Hits@1 (low / mean / high)")
+    lines = ["\n## Summary (test, micro, over the repeats or seeds)\n",
+             _line(cols), _line(["---"] * len(cols))]
+    for source in sorted(summary):
+        for unit in sorted(summary[source]):
+            for rule in sorted(summary[source][unit]):
+                m = summary[source][unit][rule]
+                lines.append(_line([source, unit, rule, _range_str(m["bit_error"]),
+                                    _range_str(m["exact"]), _range_str(m["hits1"])]))
+    return "\n".join(lines) + "\n"
+
+
+def table(result):
+    """One Markdown table of the result, then the summary of section 5.1.
+
+    Each row of `result["rows"]` gives two lines: `clips` holds "test" for
+    `result` and "test+val" for `result_test_val`. The summary comes from
+    `result["rows"]`, never from `result["summary"]`, so that `table` also
+    reads the JSON of an older run whose summary has another shape.
+    """
+    if not result["rows"]:
+        return "%s: no action labels, so -.\n" % result["dataset"]
+    head = _line(_COLUMNS) + "\n" + _line(["---"] * len(_COLUMNS)) + "\n"
+    lines = []
+    for r in result["rows"]:
+        lines.append(_row_line(r, r["result"], "test"))
+        lines.append(_row_line(r, r["result_test_val"], "test+val"))
+    units = sorted(set(r["unit"] for r in result["rows"]))
+    rules = sorted(set(r["rule"] for r in result["rows"]))
+    summary = _summary(result["rows"], units, rules)
+    return head + "\n".join(lines) + "\n" + _summary_table(summary)
 
 
 def main(argv=None):

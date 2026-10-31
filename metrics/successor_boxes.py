@@ -78,6 +78,8 @@ def main(argv=None):
     w.add_argument("--dataset", required=True, choices=("se", "havid", "kit"))
     w.add_argument("--export", required=True)
     w.add_argument("--run", required=True)
+    w.add_argument("--unit", default="segment", choices=sp.UNITS)
+    w.add_argument("--rule", default="union", choices=sp.RULES)
     w.add_argument("--out", required=True)
     s = sub.add_parser("score")
     s.add_argument("--pred", required=True)
@@ -85,7 +87,8 @@ def main(argv=None):
     s.add_argument("--export", required=True)
     a = ap.parse_args(argv)
     if a.cmd == "write":
-        print(write_predictions(a.dataset, a.export, a.run, a.out))
+        print(write_predictions(a.dataset, a.export, a.run, a.out,
+                                unit=a.unit, rule=a.rule))
     elif a.cmd == "score":
         print(json.dumps(errors(a.pred, a.decoded, a.export)))
     else:

@@ -103,6 +103,13 @@ class NumberTests(unittest.TestCase):
         self.assertEqual((s["xor_mean"], s["xor_max"], s["n_actions"]), (0.5, 1, 2))
         self.assertAlmostEqual(s["log2_actions_after"], np.log2(3))
 
+    def test_ranks_stops_when_a_true_successor_is_missing(self):
+        cand = np.array([[0, 0], [0, 1]], dtype=np.int8)
+        zh = np.array([[0, 0]], dtype=np.int8)
+        z1 = np.array([[1, 1]], dtype=np.int8)
+        with self.assertRaises(ValueError):
+            sp.ranks(zh, z1, cand)
+
 
 class EvaluateTests(unittest.TestCase):
     def test_hypercube_gives_perfect_numbers_and_no_change_does_not(self):
@@ -120,6 +127,13 @@ class EvaluateTests(unittest.TestCase):
         r = sp.evaluate(z, f, lab, split, "segment", "union")
         self.assertEqual(r["model"]["bit_error"]["micro"], r["no_change"]["bit_error"]["micro"])
         self.assertEqual(r["state_difference"]["micro"], 0.0)
+
+    def test_counts_the_rows_without_a_label(self):
+        z, f, lab, split = sp.hypercube(seed=1)
+        lab = lab.copy()
+        lab[0] = ""
+        r = sp.evaluate(z, f, lab, split, "segment", "union")
+        self.assertEqual(r["counts"]["rows_without_label"], 1)
 
 
 if __name__ == "__main__":

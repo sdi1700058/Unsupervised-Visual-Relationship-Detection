@@ -159,8 +159,13 @@ def ranks(z_hat, z1, candidates, chunk=512):
 
     The distance is the Hamming distance. Each candidate closer than the
     truth adds 1, and each other candidate at the same distance adds one
-    half. Each true successor must be one of the candidates.
+    half. Each true successor must be one of the candidates, or the
+    function stops.
     """
+    cand_set = {row.tobytes() for row in np.ascontiguousarray(candidates, dtype=np.int8)}
+    for row in np.ascontiguousarray(z1, dtype=np.int8):
+        if row.tobytes() not in cand_set:
+            raise ValueError("a true successor is not one of the candidates")
     cand = candidates.astype(np.float32)
     width = cand.shape[1]
     out = np.empty(len(z_hat))
@@ -230,7 +235,8 @@ def evaluate(latents, frame_ids, labels, split, unit, rule,
     `split` holds the split of each row. Effects fit on the train rows. The
     model and the no-change prediction are scored on the test rows. The keys
     are `model`, `no_change`, `state_difference`, `applicability_recall`,
-    `xor` and `counts`.
+    `xor` and `counts`. `counts` holds `rows_without_label`, the rows of
+    `labels` that hold the empty string.
     """
     z = np.asarray(latents).astype(np.int8)
     pre, suc, act = TRANSITIONS[unit](frame_ids, labels)
@@ -253,6 +259,7 @@ def evaluate(latents, frame_ids, labels, split, unit, rule,
             "train_transitions": int(train.sum()),
             "test_transitions": int(test.sum()),
             "test_known": int(known.sum()),
+            "rows_without_label": int((np.asarray(labels) == "").sum()),
             "labels_without_train": int(len(set(a[~known]))),
             "test_without_train": int((~known).sum()),
             "actions_1_train": int((train_counts == 1).sum()),
