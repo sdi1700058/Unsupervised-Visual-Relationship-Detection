@@ -64,6 +64,19 @@ class TestBuild(unittest.TestCase):
             self.assertTrue(np.array_equal(z["gt_boxes"], z["decoded_boxes"]))
             self.assertEqual(str(z["model_name"]), "relation-oracle")
 
+    def test_the_number_of_slots_defaults_to_the_learned_export(self):
+        with tempfile.TemporaryDirectory() as d:
+            ann = os.path.join(d, "ann")
+            os.makedirs(ann)
+            with open(os.path.join(ann, "c.json"), "w") as f:
+                json.dump(_doc("c", []), f)
+            learned = os.path.join(d, "learned.npz")
+            np.savez(learned, frame_ids=np.array(["c/000000"]),
+                     gt_boxes=np.zeros((1, 2, 4)))
+            out = os.path.join(d, "oracle.npz")
+            oracle.build(ann, learned, out)
+            self.assertEqual(int(np.load(out)["num_objs"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

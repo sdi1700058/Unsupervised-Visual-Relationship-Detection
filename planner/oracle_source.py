@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
 """One relation-oracle export for a dataset, on the rows of a learned export.
 
-`planner/relation_oracle.py` writes one clip at a time, with the vocabulary of
-that clip and with source-pixel boxes. The evaluation needs one export for a
-dataset (spec section 2.1). This module uses one vocabulary for the dataset
-and the rows of the learned export. A clip with no relation gets zero bits.
-It letterboxes the boxes to the 300 by 200 canvas.
+It uses one predicate vocabulary for the whole dataset and the rows of the
+learned export. A clip with no relation gets zero bits. The boxes are
+letterboxed to the 300 by 200 canvas. `planner/relation_oracle.py` makes the
+state of each clip. The number of object slots N defaults to the slots of the
+learned export (`gt_boxes.shape[1]`).
 
     .venv-local/bin/python planner/oracle_source.py <annotation dir> \\
-        <learned export.npz> <out.npz> [--max-objects 3]
-
-numpy and the standard library, Python 3.6.
+        <learned export.npz> <out.npz> [--max-objects N]
 """
 
 import argparse
@@ -33,7 +31,7 @@ def dataset_vocabulary(docs):
     return sorted(set(p for doc in docs.values() for p in vocabulary(doc)))
 
 
-def oracle_rows(docs, frame_ids, vocab, num_objs=3):
+def oracle_rows(docs, frame_ids, vocab, num_objs):
     """`(latents, gt_boxes)` of the rows `frame_ids`, boxes on the canvas."""
     width = num_objs * (num_objs - 1) * len(vocab)
     latents = np.zeros((len(frame_ids), width), dtype=np.int8)
@@ -54,9 +52,15 @@ def oracle_rows(docs, frame_ids, vocab, num_objs=3):
     return latents, boxes
 
 
-def build(annotation_dir, export_path, out_path, num_objs=3):
-    """Write the oracle export of the rows of `export_path`. Returns counts."""
-    frame_ids = [str(f) for f in np.load(export_path)["frame_ids"]]
+def build(annotation_dir, export_path, out_path, num_objs=None):
+    """Write the oracle export of the rows of `export_path`. Returns counts.
+
+    `num_objs` defaults to the slots of the learned export.
+    """
+    export = np.load(export_path)
+    frame_ids = [str(f) for f in export["frame_ids"]]
+    if num_objs is None:
+        num_objs = int(export["gt_boxes"].shape[1])
     clips = sorted(set(clip_of(f) for f in frame_ids))
     docs = {}
     for clip in clips:
@@ -81,7 +85,8 @@ def main(argv=None):
     ap.add_argument("annotations")
     ap.add_argument("export")
     ap.add_argument("out")
-    ap.add_argument("--max-objects", type=int, default=3)
+    ap.add_argument("--max-objects", type=int, default=None,
+                    help="the number of object slots N (default: from the export)")
     a = ap.parse_args(argv)
     print(json.dumps(build(a.annotations, a.export, a.out, a.max_objects)))
 
