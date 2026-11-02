@@ -35,10 +35,6 @@ mkdir -p "${OUT}/triplet" "${OUT}/successor" "${OUT}/sources"
 
 declare -A STEM=([se]=se-234clips [havid]=havid-roles-140clips
                  [vidvrd]=vidvrd-official269 [kit]=kit3d-roles199)
-declare -A ANN=([se]=data/video/something_else/vidvrd_format/annotations
-                [havid]=data/video/ha_vid/vidvrd_format/annotations_roles
-                [vidvrd]=data/video/vidvrd/official/annotations
-                [kit]=data/video/kit_bimanual/vidvrd_format_3d/annotations_roles)
 if [[ -n "${RUN_LIST:-}" ]]; then
     mapfile -t RUNS < "${RUN_LIST}"
 elif [[ "${DS}" == kit ]]; then
@@ -55,9 +51,11 @@ echo "== ${DS}: ${#RUNS[@]} runs, $(date +%T)"
 FIRST="${RUNS[0]}"
 E1="${FIRST}/planner_export.npz"
 N=$(${PY} -c "import numpy as np; print(np.load('${E1}')['gt_boxes'].shape[1])")
+# The truth folder comes from the one dataset table, metrics/triplet_eval.py.
+ANN=$(${PY} -c "from metrics.triplet_eval import dataset_spec as spec; print(spec('${DS}', export='${E1}', run='${FIRST}')['truth'])")
 ORACLE="${OUT}/sources/oracle.npz"
 RANDOM_EXPORT="${OUT}/sources/random_seed0.npz"
-${PY} planner/oracle_source.py "${ANN[$DS]}" "${E1}" "${ORACLE}" --max-objects "${N}"
+${PY} planner/oracle_source.py "${ANN}" "${E1}" "${ORACLE}" --max-objects "${N}"
 ${PY} metrics/sources.py "${E1}" "${RANDOM_EXPORT}" --source random --seed 0
 
 # Each step writes its own log, and a failed step does not stop the others.

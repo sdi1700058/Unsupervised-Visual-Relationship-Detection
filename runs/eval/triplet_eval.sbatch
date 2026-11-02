@@ -1,19 +1,9 @@
 #!/usr/bin/env bash
 # Triplet mAP of the four rungs, in parallel, in one job.
 #
-# WHY ONE JOB. The code is the same for every rung and only the inputs
-# change (report B.4, author decision of 2026-10-25). Something-Else runs
-# first, alone. This job then scores SE, KIT, HA-ViD and VidVRD at the same
-# time, one task for each rung, and writes into one directory.
-#
-# WHY THESE LIMITS. Measured on 2026-10-25 in a temporary run on a compute
-# node: KIT takes 41 s and 0.57 GB, and each other rung takes less than 3 s.
-# 30 minutes and 4 GB for each task leave a wide margin. CPU only.
-#
-# WHY --export=ALL ON srun. An interactive allocation sets
-# SLURM_EXPORT_ENV=NONE, and a job submitted from it inherits that. A step
-# then sees PATH=/usr/local/bin:/usr/bin and nothing else (measured
-# 2026-10-25). The python path below is relative, so it does not need PATH.
+# One task for each rung (SE, KIT, HA-ViD, VidVRD), all into one directory.
+# KIT takes 41 s and 0.57 GB (2026-10-25), so 30 minutes and 4 GB are ample.
+# srun uses --export=ALL, because an interactive allocation exports nothing.
 #
 #   sbatch --export=ALL,OUT=workbench/eval/triplet/2026-10-25 \
 #          runs/eval/triplet_eval.sbatch

@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
 # Export the latents, bindings and decoded boxes of one trained run.
 #
-# WHY IT NEEDS A JOB. `model/latents/export_latents.py` holds the whole state
-# array in memory: the KIT role clips are 29,078 states of 3 slots and 6,916
-# features, about 2.4 GB in float32 before TensorFlow takes its share. It was
-# killed at exit 137 twice inside an 8 GB allocation on 2026-10-10 and
-# 2026-10-11. The encoder and the autoencoder now run in batches, which caps
-# the model's own peak, but the state array itself is loaded whole.
+# A job, because the export loads the whole state array (about 2.4 GB on KIT).
 #
 #   sbatch --export=ALL,RUN=out/learnability/zs0/rep1/video/vidvrd/<dir> \
 #          runs/eval/export_latents.sbatch
