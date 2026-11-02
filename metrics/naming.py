@@ -13,7 +13,7 @@ import numpy as np
 
 def true_name_direction(counts, truth):
     """`(pred_of_name, coverage)`: for each true name, the predicate that
-    covers the largest share of its rows. A name with no such predicate gets -1."""
+    covers the largest share of its rows, or -1 when there is none."""
     on = (np.asarray(counts) > 0).astype(np.float64)
     truth = np.asarray(truth, dtype=np.float64)
     together = on.T.dot(truth)
