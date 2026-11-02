@@ -1,63 +1,16 @@
 #!/usr/bin/env python3
 """ivtmetrics on the four rungs: the published package and an own numpy copy.
 
-The design is `workbench/.audit-work/triplet/addendum-spec.md` section 1 and
-report B.3 (`workbench/notes/reports/2026-10-25-triplet-metrics.md`).
-
-**What it scores.** A class is one triplet (subject category, predicate,
-object category). The class table holds every class of every clip of the
-rung, so the columns do not change with the split. For each frame t of a
-clip, the truth holds 1 in the column of each class that holds at t, and the
-predictor gives one score for each column. `ivtmetrics.Recognition` 0.1.5
-takes one clip as one video. It gives the AP of each column in each clip,
-the NaN-mean over the clips for each column, and the NaN-mean over the
-columns, for the components ivt, i, v, t, iv and it.
-
-**Two scorers.** `package_scores` calls the package. `own_scores` computes
-the same numbers in numpy, with `frame_eval.average_precision`, the rule of
-scikit-learn 0.24.2. The two must agree to 1e-9. A disagreement makes the
-command exit 1.
-
-**Three faults of the package that this module guards (measured 2026-10-25).**
-
-1. `Disentangle.decompose` finds the column of a component by position and
-   checks no shape. A wrong table gives a number, not an error. So
-   `recognition` and `package_scores` assert the shape (num_class, 6) and
-   `table[:, 0] == range(num_class)` after `m.bank = table` and before each
-   `compute_video_AP` call.
-2. A component with one class makes scikit-learn return a scalar, and
-   `resolve_nan` then raises TypeError. `class_table` refuses such a table.
-3. `compute_video_AP("vt")` calls `sys.exit`. `COMPONENTS` does not hold
-   `vt`, and `package_scores` refuses each name outside `COMPONENTS`.
-
-`Recognition.__init__` also calls `np.seterr(divide="ignore",
-invalid="ignore")` for the whole process. `recognition` puts the old state
-back.
-
-**Predictors.** All take the box tracks and the categories from the truth.
-
-- `perfect`: the truth. Each component must give mAP 1.0.
-- `frequency`: the train count of a class when a track of its subject
-  category and another track of its object category have a box at t, else 0.
-- `ridge`, `m1_cv` and `one_to_one`: the readouts of `triplet_eval.py`,
-  fitted on the train clips. `m1_fit` fits the M-1 map on the test clips,
-  the headline set, and the test and validation row uses that map.
-  The score of a class at t is the largest readout score of its predicate
-  name over the slot pairs at t. The tracks of such a pair have the two
-  categories of the class. A class with no such pair gets a floor below
-  every readout score. The predictor uses the raw score, with no
-  threshold, because AP ranks.
-- `fosae_any`: the number of predicates on for each pair, with no name.
-- `presence`: 1 for every class of each pair of present tracks. It is the
-  baseline that `fosae_any` must beat.
-- The components ivt, v and iv hold the predicate. For `fosae_any` and
-  `presence` they are null in the JSON file and `n/a` in the table.
+A class is one triplet (subject category, predicate, object category), and
+each frame of a clip is one sample. `package_scores` calls
+`ivtmetrics.Recognition` 0.1.5 (CAMMA-public/ivtmetrics), and `own_scores`
+gives the same numbers in numpy. The two must agree to 1e-9. The predictors
+are those of `triplet_eval.py`, plus `fosae_any` and its baseline `presence`.
 
     .venv-local/bin/python metrics/ivt_eval.py --dataset se \\
-        --out workbench/eval/triplet/2026-10-25
+        --out workbench/eval/triplet/<date>
 
-numpy, scikit-learn 0.24.2 (for the package only) and the standard library,
-Python 3.6.
+numpy, scikit-learn 0.24.2 for the package, the standard library, Python 3.6.
 """
 
 import argparse
@@ -73,13 +26,14 @@ sys.path.insert(0, ROOT)
 from metrics import frame_eval as fe            # noqa: E402
 from metrics import triplet_eval as te          # noqa: E402
 
+# The components of the package: i subject, v predicate, t object.
 COMPONENTS = ("ivt", "i", "v", "t", "iv", "it")
 COLUMN = {"ivt": 0, "i": 1, "v": 2, "t": 3, "iv": 4, "it": 5}
 ROUTES = ("ridge", "m1_cv", "m1_fit", "one_to_one", "fosae_any",
           "presence")
 PREDICTORS = ("perfect", "frequency") + ROUTES
-NAMELESS = ("fosae_any", "presence")
-WITH_PREDICATE = ("ivt", "v", "iv")
+NAMELESS = ("fosae_any", "presence")   # predictors with no predicate name
+WITH_PREDICATE = ("ivt", "v", "iv")     # null in the JSON for NAMELESS
 TOLERANCE = 1e-9
 
 
@@ -95,13 +49,9 @@ def class_list(docs):
 
 
 def class_table(classes):
-    """The `bank` of report B.3: one row for each class, 6 integer columns.
-
-    Columns: class, subject, predicate, object, (subject, predicate) and
-    (subject, object). Each id is the rank of the value among the sorted
-    values of its column. A component with fewer than 2 ids stops the run,
-    because the package then raises TypeError (measured 2026-10-25).
-    """
+    """The `bank` of the package: one row for each class, with the ids of
+    class, subject, predicate, object, (subject, predicate) and (subject,
+    object). An id is the rank of the value in its column."""
     keys = (lambda c: c[0], lambda c: c[1], lambda c: c[2],
             lambda c: (c[0], c[1]), lambda c: (c[0], c[2]))
     table = np.zeros((len(classes), 6), dtype=int)
@@ -109,6 +59,7 @@ def class_table(classes):
     for j, key in enumerate(keys):
         values = sorted(set(key(c) for c in classes))
         if len(values) < 2:
+            # The package raises TypeError on a component with one class.
             raise SystemExit("component %s has %d class; the package fails "
                              "on one" % (COMPONENTS[j + 1], len(values)))
         rank = dict((v, k) for k, v in enumerate(values))
@@ -117,6 +68,7 @@ def class_table(classes):
 
 
 def _check_table(table, num_class):
+    """Assert the table shape: the package finds columns by position only."""
     table = np.asarray(table)
     assert table.shape == (num_class, 6), \
         "class table %s, expected (%d, 6)" % (table.shape, num_class)
@@ -126,53 +78,56 @@ def _check_table(table, num_class):
 
 # --------------------------------------------------------- the own copy
 
-def component_matrix(Y, table, component):
-    """The columns of a component: the largest value of the classes of each id.
-
-    The ids are sorted, as `Disentangle.decompose` sorts them.
-    """
+def component_matrix(values, table, component):
+    """The columns of a component: the largest value of the classes of each
+    id, in sorted id order, as `Disentangle.decompose` does."""
     if component not in COLUMN:
         raise ValueError("unknown component %r" % (component,))
-    Y = np.asarray(Y)
+    values = np.asarray(values)
     if component == "ivt":
-        return Y
+        return values
     ids = np.asarray(table)[:, COLUMN[component]]
-    return np.stack([Y[:, ids == k].max(axis=1) for k in np.unique(ids)],
-                    axis=1)
+    return np.stack([values[:, ids == k].max(axis=1)
+                     for k in np.unique(ids)], axis=1)
+
+
+def clip_component_aps(targets, scores, table):
+    """`{component: [AP of each column]}` of one clip."""
+    out = {}
+    for component in COMPONENTS:
+        truth = component_matrix(targets, table, component)
+        score = component_matrix(scores, table, component)
+        out[component] = [fe.average_precision(truth[:, k], score[:, k])
+                          for k in range(truth.shape[1])]
+    return out
+
+
+def mean_aps(per_clip):
+    """`{component: {"AP", "mAP"}}` from a list of `clip_component_aps`: the
+    NaN-mean over the clips, then over the columns."""
+    out = {}
+    for component in COMPONENTS:
+        aps = np.array([clip[component] for clip in per_clip],
+                       dtype=np.float64)
+        ap = np.array([fe.mean_skip_nan(aps[:, k])
+                       for k in range(aps.shape[1])])
+        out[component] = {"AP": ap, "mAP": fe.mean_skip_nan(ap)}
+    return out
 
 
 def own_scores(clips, table):
-    """`{component: {"AP", "mAP"}}` in numpy, the rule of the package.
-
-    `clips` is a list of `(targets, scores)`, one for each clip. The AP of a
-    column in a clip is `frame_eval.average_precision`. The AP of a column
-    is the NaN-mean over the clips, and the mAP is the NaN-mean over the
-    columns.
-    """
+    """`{component: {"AP", "mAP"}}` in numpy, by the rule of the package.
+    `clips` is a list of `(targets, scores)`, one for each clip."""
     _check_table(table, len(table))
-    out = {}
-    for component in COMPONENTS:
-        per_clip = []
-        for targets, scores in clips:
-            T = component_matrix(targets, table, component)
-            S = component_matrix(scores, table, component)
-            per_clip.append([fe.average_precision(T[:, k], S[:, k])
-                             for k in range(T.shape[1])])
-        per_clip = np.array(per_clip, dtype=np.float64)
-        ap = np.array([fe.mean_skip_nan(per_clip[:, k])
-                       for k in range(per_clip.shape[1])])
-        out[component] = {"AP": ap, "mAP": fe.mean_skip_nan(ap)}
-    return out
+    return mean_aps([clip_component_aps(targets, scores, table)
+                     for targets, scores in clips])
 
 
 # ------------------------------------------------------------ the package
 
 def recognition(table):
-    """`ivtmetrics.Recognition` with the class table as its `bank`.
-
-    The constructor changes the numpy error state of the process, so the
-    old state goes back. The shape assertion follows the assignment.
-    """
+    """`ivtmetrics.Recognition` with the class table as its `bank`. The
+    constructor changes the numpy error state, so the old state goes back."""
     from ivtmetrics.recognition import Recognition
     old = np.geterr()
     m = Recognition(num_class=len(table))
@@ -186,6 +141,7 @@ def package_scores(clips, table, components=COMPONENTS):
     """`{component: {"AP", "mAP"}}` from `Recognition.compute_video_AP`."""
     for component in components:
         if component not in COMPONENTS:
+            # compute_video_AP("vt") calls sys.exit.
             raise ValueError("component %r does not reach the package"
                              % (component,))
     m = recognition(table)
@@ -220,11 +176,8 @@ def largest_difference(a, b):
 # ------------------------------------------------------------ predictors
 
 def targets(doc, frames, column):
-    """`(len(frames), C)` int: 1 where a class holds at a frame.
-
-    `frames` is `frame_eval.clip_frames`. `column` maps a triplet to its
-    column. Two instances of one class in one frame give one 1.
-    """
+    """`(frames, classes)` int: 1 where a class holds at a frame. `column`
+    maps a triplet to its column."""
     truth = fe.frame_truth(doc)
     out = np.zeros((len(frames), len(column)), dtype=int)
     for r, (t, _) in enumerate(frames):
@@ -234,13 +187,8 @@ def targets(doc, frames, column):
 
 
 def frequency_scores(doc, frames, classes, prior):
-    """The train count of each class whose two categories are at the frame.
-
-    A class (s, p, o) scores `prior.by_pair[(s, o)][p]` at frame t when a
-    track of category s and another track of category o both have a box at
-    t, and 0 otherwise. `prior` is a `triplet_eval.TripletPrior` of the
-    train clips.
-    """
+    """The train count of class (s, p, o) at each frame where a track of
+    category s and another of category o have a box, else 0."""
     category = dict((so["tid"], so["category"])
                     for so in doc.get("subject/objects", []))
     boxes = te._boxes_per_frame(doc)
@@ -261,24 +209,17 @@ def frequency_scores(doc, frames, classes, prior):
 
 def held_rows(rung, vocabulary):
     """`{clip: (keys, X, Y)}`: the probe rows of the test and val clips."""
-    split, export, docs = rung["split"], rung["export"], rung["docs"]
-    return dict((c, te.probe_rows(docs[c], export["clips"][c], export["P"],
-                                  vocabulary, export["N"]))
-                for c in split["test"] + split["val"])
+    split = rung["split"]
+    return te.held_rows(rung["docs"], rung["export"],
+                        split["test"] + split["val"], vocabulary)
 
 
 def readout_rows(rung, vocabulary, route, train=None, held=None):
-    """`{clip: (keys, scores)}` of one readout, on the test and val clips.
+    """`{clip: (keys, scores)}` of one readout on the test and val clips.
 
-    The readouts of `triplet_eval.py`. `train` is `(X, Y)` of
-    `triplet_eval.probe_matrices` on the train clips, and `held` is
-    `held_rows`. A caller with several routes builds both once and gives
-    them to each route. `ridge_readout`, `one_to_one` or
-    `one_to_one_assignment` with `one_to_one_scores` gives the scores of
-    `ridge`, `m1_cv` and `one_to_one`, fitted on the train rows. `m1_fit`
-    fits `one_to_one` on the rows of the test clips. `fosae_any` counts the
-    predicates on for a pair, with no name. `presence` gives 1 to each name
-    of each pair.
+    The readouts are those of `triplet_eval.readout_scores`. `fosae_any`
+    counts the predicates on for a pair, and `presence` gives 1 to each name.
+    `train` and `held` save work when a caller scores several routes.
     """
     split, export, docs = rung["split"], rung["export"], rung["docs"]
     P = export["P"]
@@ -287,33 +228,19 @@ def readout_rows(rung, vocabulary, route, train=None, held=None):
                                   vocabulary)[:2]
     if held is None:
         held = held_rows(rung, vocabulary)
-    X_train, Y_train = train
     clips = split["test"] + split["val"]
     X_eval = np.vstack([held[c][1] for c in clips] + [np.zeros((0, P))])
-    if route == "ridge":
-        scores, _ = te.ridge_readout(X_train, Y_train, X_eval)
-    elif route in ("m1_cv", "m1_fit", "one_to_one"):
-        if route == "m1_cv":
-            names, agreement = te.one_to_one(X_train, Y_train)
-        elif route == "m1_fit":
-            X_test = np.vstack([held[c][1] for c in split["test"]]
-                               + [np.zeros((0, P))])
-            Y_test = np.vstack([held[c][2] for c in split["test"]]
-                               + [np.zeros((0, len(vocabulary)))])
-            names, agreement = te.one_to_one(X_test, Y_test)
-        else:
-            names, agreement = te.one_to_one_assignment(X_train, Y_train)
-        scores, _ = te.one_to_one_scores(X_eval, names, agreement,
-                                         len(vocabulary))
-    elif route == "fosae_any":
-        # No name: the score of every class is the number of predicates on
-        # for the pair, so only the components i, t and it mean anything.
+    if route == "fosae_any":
+        # With no name, only the components i, t and it mean anything.
         scores = np.repeat((X_eval > 0).sum(axis=1, keepdims=True).astype(float),
                            len(vocabulary), axis=1)
     elif route == "presence":
         scores = np.ones((len(X_eval), len(vocabulary)))
     else:
-        raise ValueError("unknown route %r" % (route,))
+        Y_eval = np.vstack([held[c][2] for c in clips]
+                           + [np.zeros((0, len(vocabulary)))])
+        n_test = sum(len(held[c][0]) for c in split["test"])
+        scores = te.readout_scores(route, train, (X_eval, Y_eval), n_test)[0]
     out, lo = {}, 0
     for clip in clips:
         keys = held[clip][0]
@@ -323,12 +250,8 @@ def readout_rows(rung, vocabulary, route, train=None, held=None):
 
 
 def probe_scores(doc, frames, keys, scores, vocabulary, column, floor):
-    """The score of each class at each frame from one readout.
-
-    The score of class (s, p, o) at t is the largest `scores[i, v]` over the
-    rows i at t whose tracks have categories s and o, where
-    `vocabulary[v] == p`. A class with no such row keeps `floor`.
-    """
+    """The score of class (s, p, o) at frame t: the largest readout score
+    of name p over the rows at t with categories s and o, else `floor`."""
     category = dict((so["tid"], so["category"])
                     for so in doc.get("subject/objects", []))
     where = dict((t, r) for r, (t, _) in enumerate(frames))
@@ -385,13 +308,18 @@ def run_dataset(spec, out_dir):
                              vocabulary, column, floors[route]))
             for c in held)
 
+    # The test clips are part of testval, so each clip AP is computed once.
+    _check_table(table, len(table))
+    aps = dict((predictor, dict(
+        (c, clip_component_aps(truth[c], scores[predictor][c], table))
+        for c in held)) for predictor in PREDICTORS)
     rows_out = []
     for clipset in fe.CLIPSETS:
         clips = fe.members(split, clipset)
         for predictor in PREDICTORS:
             pairs = [(truth[c], scores[predictor][c]) for c in clips]
             package = package_scores(pairs, table)
-            own = own_scores(pairs, table)
+            own = mean_aps([aps[predictor][c] for c in clips])
             diff = largest_difference(package, own)
             if predictor in NAMELESS:
                 for scored in (package, own):
