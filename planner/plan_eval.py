@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
-"""The planning runs of plan validity for one source of one dataset.
+"""The planning runs of one source of one dataset: is a plan found?
 
-Spec section 4. For each task of `planner/tasks.py`, each operator setup of
-`planner/operators.py` and each planner of `planner/sas.py`, it records
-whether a plan was found, the reason of a failure, the times, the plan
-length, the latent changes of the real window and the memorisation shares.
-The traces of the plans go to an npz file for plan 4b, which decodes them
-and checks their boxes::
+For each task (`planner/tasks.py`), operator setup (`planner/operators.py`)
+and planner (`planner/sas.py`), it records whether Fast Downward found a plan,
+the reason of a failure, the times, the plan length, the real latent changes
+and the memorisation shares. This is the "found" of Latplan found/valid/optimal.
+The plan traces go to an npz file, which `planner/plan_check.py` checks::
 
     .venv-local/bin/python planner/plan_eval.py --dataset se --export E.npz \\
         --run RUN_DIR --out DIR [--source learned|random|R1|R2|oracle] [--seed 0] \\
         [--oracle ORACLE.npz] [--setups ...] [--planners ...] \\
         [--time-limit 10m] [--memory-limit 8G] [--per-rule 20]
-
-numpy and the standard library, Python 3.6. The planner is Fast Downward.
 """
 
 import argparse
@@ -23,25 +20,23 @@ import os
 import numpy as np
 
 from metrics.sources import clip_of, load_source, read_split, row_split
-from planner import operators as po
-from planner import sas
-from planner import tasks as pt
+from planner import operators, sas, tasks
 from planner.pddl.planner import replay
 
 
-def plan_task(z, task, operators, planner, out_dir, time_limit, memory_limit,
+def plan_task(z, task, ops, planner, out_dir, time_limit, memory_limit,
               block=None):
     """One planner run on one task. A start equal to the goal needs no run.
 
     `block` is the operator text of the setup, made once.
     """
-    zi, zj = z[task["row_i"]], z[task["row_j"]]
-    if (zi == zj).all():
+    start, goal = z[task["row_i"]], z[task["row_j"]]
+    if (start == goal).all():
         return {"found": True, "reason": "start_is_goal", "returncode": None,
                 "seconds": 0.0, "search_seconds": 0.0, "plan": [], "cost": 0}
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, "task.sas")
-    sas.write_sas(path, z.shape[1], operators, zi, zj, block=block)
+    sas.write_sas(path, z.shape[1], ops, start, goal, block=block)
     result = sas.run_planner(path, planner, out_dir, time_limit, memory_limit)
     os.remove(path)  # one SAS file can take 100 MB, and the plan is kept
     return result
@@ -49,7 +44,8 @@ def plan_task(z, task, operators, planner, out_dir, time_limit, memory_limit,
 
 def memorisation(trace, train_states, train_steps):
     """The shares of the plan states (after the start) and of the plan steps
-    that occur in the train clips (Cube-Space AE, figure 5)."""
+    that occur in the train clips (Cube-Space AE, figure 5).
+    """
     states = [s.tobytes() for s in trace[1:]]
     steps = [(trace[n].tobytes(), trace[n + 1].tobytes())
              for n in range(len(trace) - 1)]
@@ -66,28 +62,26 @@ def real_changes(z, task):
 
 
 def run(dataset, latents, frame_ids, split, docs, labels, labels_aa, setups,
-        planners, out_dir, time_limit, memory_limit, per_rule=pt.PER_RULE,
-        seed=0, ks=pt.KS, task_splits=("test",)):
+        planners, out_dir, time_limit, memory_limit, per_rule=tasks.PER_RULE,
+        seed=0, ks=tasks.KS, task_splits=("test",)):
     """Every task, setup and planner of one source. Returns the records.
 
-    The tasks come from the clips whose split is in `task_splits`. The test
-    clips give the headline, and the test and val clips the second row
-    (spec 2.2).
+    The tasks come from the clips whose split is in `task_splits`.
     """
     z = np.asarray(latents).astype(np.int8)
     test_clips = sorted(set(clip_of(f) for f, s in zip(frame_ids, split)
                             if s in task_splits))
-    tasks = pt.all_tasks(dataset, frame_ids, z, labels, labels_aa, docs,
-                         test_clips, seed=seed, per_rule=per_rule, ks=ks)
-    pre, suc = po.transitions(z, frame_ids, split)
+    by_rule = tasks.all_tasks(dataset, frame_ids, z, labels, labels_aa, docs,
+                              test_clips, seed=seed, per_rule=per_rule, ks=ks)
+    pre, suc = operators.transitions(z, frame_ids, split)
     train_states = set(s.tobytes() for s in np.vstack([pre, suc]))
     train_steps = set((a.tobytes(), b.tobytes()) for a, b in zip(pre, suc))
     records, traces = [], {}
     for setup in setups:
-        ops = po.operators_for(setup, z, frame_ids, split)
+        ops = operators.operators_for(setup, z, frame_ids, split)
         block = sas.operator_block(ops)
-        for name in sorted(tasks):
-            for t, task in enumerate(tasks[name]):
+        for name in sorted(by_rule):
+            for t, task in enumerate(by_rule[name]):
                 for planner in planners:
                     where = os.path.join(out_dir, "work", setup, name,
                                          "%03d" % t, planner)
@@ -113,7 +107,7 @@ def run(dataset, latents, frame_ids, split, docs, labels, labels_aa, setups,
             "setups": list(setups),
             "planners": list(planners), "time_limit": time_limit,
             "memory_limit": memory_limit,
-            "tasks": dict((n, len(v)) for n, v in tasks.items()),
+            "tasks": dict((n, len(v)) for n, v in by_rule.items()),
             "records": records, "traces": traces}
 
 
@@ -159,7 +153,7 @@ def table(result):
 
 def main(argv=None):
     from metrics.action_labels import labels_for
-    from metrics.triplet_eval import DATASETS, OFFICIAL_TRUTH
+    from metrics.triplet_eval import dataset_spec
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--dataset", required=True,
                     choices=("se", "havid", "kit", "vidvrd"))
@@ -171,11 +165,11 @@ def main(argv=None):
                     choices=("learned", "random", "R1", "R2", "oracle"))
     ap.add_argument("--oracle", help="the oracle export, for --source oracle")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--setups", nargs="+", default=list(po.SETUPS))
+    ap.add_argument("--setups", nargs="+", default=list(operators.SETUPS))
     ap.add_argument("--planners", nargs="+", default=list(sas.PLANNERS))
     ap.add_argument("--time-limit", default="10m")
     ap.add_argument("--memory-limit", default="8G")
-    ap.add_argument("--per-rule", type=int, default=pt.PER_RULE)
+    ap.add_argument("--per-rule", type=int, default=tasks.PER_RULE)
     ap.add_argument("--clips", default="test", choices=("test", "testval"),
                     help="the clips of the tasks: test, or test and val")
     a = ap.parse_args(argv)
@@ -186,7 +180,8 @@ def main(argv=None):
         src = load_source(a.export, a.source, a.seed)
     frame_ids = [str(f) for f in src["frame_ids"]]
     split = row_split(frame_ids, read_split(a.run))
-    truth = a.truth or OFFICIAL_TRUTH.get(a.dataset, DATASETS[a.dataset][1])
+    truth = dataset_spec(a.dataset, export=a.export, run=a.run,
+                         truth=a.truth)["truth"]
     docs = {}
     for clip in sorted(set(clip_of(f) for f in frame_ids)):
         with open(os.path.join(truth, clip + ".json")) as f:
