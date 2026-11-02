@@ -1,49 +1,12 @@
 #!/usr/bin/env python3
 """Triplet mAP of the four rungs, scored by the official VidVRD evaluator.
 
-The design is `workbench/notes/reports/2026-10-25-triplet-metrics.md`, parts
-B.2 and B.4. The author approved it on 2026-10-25.
-
-**The evaluator.** `evaluate()` in `evaluation/video_relation_detection.py`
-of NExTplusplus/VidVRD-helper, commit b556513, gives every reported number.
-Its files stay unchanged. The venv has no `tqdm`, so a do-nothing module
-takes its place in `sys.modules` before the import. xdshang/VidVRD-helper,
-commit 1b4de17, scores the same files as a cross-check. Both clones are in
-`data/deps/eval-src/`. A clone at another commit, or with a modified file,
-stops the run.
-
-**The predictors.** All four take the true box tracks and the true
-categories, so the regime is oracle trajectory (VrdONE-oracle, 43.15).
-
-- `perfect` returns the truth with score 1.0. With no cut it must give mAP
-  1.000. Any other value means that the harness is broken.
-- `frequency` gives each ordered pair of true tracks the 10 most frequent
-  predicates of its category pair in the train clips. It sees no pixel.
-- The routes name the model relations. A model relation is (p, a, b): unit
-  u binds slots a and b, and its bit (u, p) is on. The slot map of the bake
-  gives the tracks. `ridge` fits the ridge readout of `predicate_probe.py`
-  on the train clips. `m1_cv` gives each FOSAE predicate the name that
-  holds most often when it holds, on the train clips. This is the
-  many-to-one map of Johnson 2007, cross-validated as in Gao and Johnson
-  2008. `m1_fit` fits the same
-  map on the test clips, the headline set, and the test and validation row
-  uses that map. `one_to_one` gives each name to at most one predicate
-  (Hungarian method). `fosae_names` keeps the names `pred_<p>` (choice b of
-  the design), so its six official numbers must be 0. A number above 0
-  stops the run.
-
-**From frames to instances.** A name is on for a track pair at frame t when
-its score reaches the threshold of the name. Consecutive frames that are on
-for one track pair and one name give one instance [t_b, t_e). Its score is
-the mean of its frame scores.
-
-**Clips.** `split_info` of the training run gives the test and validation
-clips. The test clips give the headline row. The test and validation clips
-together give the second row. The readouts and the prior fit on the train
-clips only.
+The predictors use the true box tracks: `perfect`, `frequency`, and the
+`ROUTES` that name the FOSAE relations. Method: Shang et al. 2017, with the
+evaluator of NExTplusplus/VidVRD-helper at commit b556513.
 
     .venv-local/bin/python metrics/triplet_eval.py --dataset se \\
-        --out workbench/eval/triplet/2026-10-25
+        --out workbench/eval/triplet/<date>
 
 numpy and the standard library, Python 3.6. matplotlib only for --figures.
 """
@@ -83,8 +46,10 @@ CROSSCHECK = {
     "commit": "1b4de175ce6e7a103d5feaae66b68d32a306a877",
 }
 
+# The default latent exports and the training runs that hold their splits.
 EXPORTS = os.path.join("workbench", "eval", "exports", "2026-10-11")
 RUNS = os.path.join("out", "learnability", "zs0", "rep2", "video", "vidvrd")
+# dataset: (export file, truth folder).
 DATASETS = {
     "se": ("se_latents.npz",
            "data/video/something_else/vidvrd_format/annotations"),
@@ -94,17 +59,20 @@ DATASETS = {
               "data/video/ha_vid/vidvrd_format/annotations_roles"),
     "vidvrd": ("vidvrd_latents.npz", "data/video/vidvrd/annotations/train"),
 }
+# With a learned export, VidVRD uses the official clips.
 OFFICIAL_TRUTH = {"vidvrd": "data/video/vidvrd/official/annotations"}
-LADDER = ("se", "kit", "havid", "vidvrd")
+LADDER = ("se", "kit", "havid", "vidvrd")   # the four rungs, in order
 LABELS = {"se": "SE", "kit": "KIT", "havid": "HAV", "vidvrd": "VRD"}
+# The ways to name the FOSAE relations. m1 is the many-to-one map (Johnson
+# 2007): m1_cv fits it on the train clips, m1_fit on the test clips.
+# fosae_names keeps the names pred_<p>. These strings are JSON keys.
 ROUTES = ("ridge", "m1_cv", "m1_fit", "one_to_one", "fosae_names")
 PREDICTORS = ("perfect", "frequency") + ROUTES
-CLIPSETS = ("test", "testval")
-NUM_SLOTS = 3
-TOP_K = 10
-TOP_RETURNS = 200
+CLIPSETS = ("test", "testval")   # test clips, and test plus validation clips
+TOP_K = 10           # predicates of each pair in the frequency predictor
+TOP_RETURNS = 200    # the official cut: predictions kept for each clip
 RIDGE_ALPHA = 1.0
-CANVAS_W, CANVAS_H = 300, 200
+CANVAS_W, CANVAS_H = 300, 200   # the canvas of the bake, in pixels
 PUBLISHED = (("VidVRD 2017", 8.58), ("VrdONE 2024", 31.33),
              ("VrdONE oracle", 43.15))
 
@@ -113,10 +81,8 @@ PUBLISHED = (("VidVRD 2017", 8.58), ("VrdONE 2024", 31.33),
 
 def install_tqdm_stub():
     """Put a do-nothing `tqdm` into `sys.modules` when the package is absent.
-
-    The official evaluator imports `tqdm` at line 2 and uses it only for a
-    progress bar. Returns True when the stub goes in.
-    """
+    The evaluator uses it only for a progress bar. True when the stub goes
+    in."""
     try:
         import tqdm  # noqa: F401
         return False
@@ -130,10 +96,8 @@ def install_tqdm_stub():
 def load_evaluator(spec, eval_src=EVAL_SRC):
     """The `evaluate` function of one clone, imported without `__init__.py`.
 
-    Each clone calls its package `evaluation`, so each clone gets its own
-    alias in `sys.modules`. The `__init__.py` of a clone imports modules that
-    this run does not use, so the alias is an empty package with the right
-    path. No byte code goes into the clone.
+    Both clones call their package `evaluation`, so each gets its own alias.
+    No byte code goes into the clone.
     """
     folder = os.path.join(eval_src, spec["dir"], "evaluation")
     if not os.path.isfile(os.path.join(folder, spec["module"] + ".py")):
@@ -155,10 +119,7 @@ def load_evaluator(spec, eval_src=EVAL_SRC):
 
 def clone_state(spec, eval_src=EVAL_SRC):
     """`{"commit": HEAD, "clean": True when no tracked file is modified}`.
-
-    `cwd` and not `git -C`, because an srun step can see only the system
-    git 1.8.3, and `-C` starts at git 1.8.5.
-    """
+    It uses `cwd`, not `git -C`, which the system git 1.8.3 does not have."""
     repo = os.path.join(eval_src, spec["dir"])
     try:
         head = subprocess.check_output(
@@ -172,11 +133,8 @@ def clone_state(spec, eval_src=EVAL_SRC):
 
 
 def pinned_evaluator(spec, eval_src=EVAL_SRC):
-    """`(evaluate, record)` of one clone at its pinned commit.
-
-    A clone at another commit, or with a modified tracked file, stops the
-    run. `record` goes into the metrics file.
-    """
+    """`(evaluate, record)` of one clone. A clone at another commit, or with
+    a modified tracked file, stops the run."""
     state = clone_state(spec, eval_src)
     if state["commit"] != spec["commit"] or state["clean"] is not True:
         raise SystemExit("%s: expected commit %s and no modified file, "
@@ -187,11 +145,7 @@ def pinned_evaluator(spec, eval_src=EVAL_SRC):
 
 
 def score(evaluate, groundtruth, prediction, **kwargs):
-    """The six numbers of one evaluator call.
-
-    The evaluator prints its numbers. The print goes nowhere, and the
-    returned values are the record.
-    """
+    """The six numbers of one evaluator call. Its print goes nowhere."""
     with contextlib.redirect_stdout(io.StringIO()):
         mean_ap, recall, precision = evaluate(groundtruth, prediction,
                                               **kwargs)
@@ -208,11 +162,7 @@ def clip_aps(evaluate, groundtruth, prediction, **kwargs):
         for vid, gt in sorted(groundtruth.items()) if gt)
 
 
-# ------------------------------------------- copied from m7_map.py at fc39ea3
-#
-# The truth reader and the perfect and frequency predictors of
-# `metrics/m7_map.py`, lines 247-334 and 478-557, byte for byte. That
-# module goes to the archive after one cross-check on Something-Else.
+# ---------------------------------- truth, perfect and frequency predictors
 
 def _boxes_per_frame(doc):
     """Frame index -> {tid: (xmin, ymin, xmax, ymax)}."""
@@ -227,17 +177,9 @@ def _boxes_per_frame(doc):
 
 
 def relation_instances(doc):
-    """The ground-truth relation instances of one annotation document.
-
-    This is `Dataset.get_relation_insts` from the reference toolkit: one
-    instance per entry of `relation_instances`, the triplet given as
-    **category names** rather than track ids, the duration half open, and the
-    two trajectories sliced out of the per-frame boxes.
-
-    An instance is dropped where a box is missing on some frame of its
-    interval. Interpolating one would change the volume the metric divides
-    by, and dropping is the only choice that cannot inflate a score.
-    """
+    """The true relation instances of one document, as
+    `Dataset.get_relation_insts` of the toolkit gives them. An instance with
+    a missing box on a frame of its interval drops."""
     category = dict((so["tid"], so["category"])
                     for so in doc.get("subject/objects", []))
     frames = _boxes_per_frame(doc)
@@ -265,13 +207,8 @@ def relation_instances(doc):
 
 
 def tubelets(doc):
-    """One tubelet per track: its category, its span and its boxes.
-
-    The span is the **longest run of consecutive frames** the track is
-    annotated on. A track that vanishes and returns would otherwise get a
-    trajectory shorter than the duration it claims, and `viou` would compare
-    the wrong frames.
-    """
+    """One tubelet per track: its category, its span and its boxes. The
+    span is the longest run of consecutive frames with a box."""
     category = dict((so["tid"], so["category"])
                     for so in doc.get("subject/objects", []))
     frames = _boxes_per_frame(doc)
@@ -315,12 +252,8 @@ def perfect_predictions(gt_relations):
 
 
 class TripletPrior(object):
-    """How often each `(subject, predicate, object)` appears in a split.
-
-    The no-vision predictor. It answers "what relation usually holds between
-    a dog and a frisbee", which needs no pixels at all, so whatever it scores
-    is the part of the metric that carries no information about the model.
-    """
+    """How often each `(subject, predicate, object)` occurs in a split. The
+    frequency predictor uses it, with no pixel."""
 
     def __init__(self):
         self.by_pair = defaultdict(lambda: defaultdict(int))
@@ -340,26 +273,16 @@ class TripletPrior(object):
             self.overall[rel["predicate"]] += 1
 
     def top(self, subject, obj, k):
-        """The k most frequent predicates for this category pair.
-
-        An unseen pair falls back to the dataset-wide predicate frequency,
-        because returning nothing would give the pair a free zero rather than
-        the honest guess a frequency model would make.
-        """
+        """The k most frequent predicates of a category pair. An unseen pair
+        uses the frequency over all pairs."""
         counts = self.by_pair.get((subject, obj)) or self.overall
         ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
         return ranked[:k]
 
 
 def frequency_predictions(doc, prior, top_k=10, max_per_video=200):
-    """The frequency prior applied to every ordered pair of ground-truth tubelets.
-
-    The duration of a prediction is the span the two tubelets share, so the
-    prediction is as well localised as the tubelets allow. Ordering is fully
-    deterministic, including the ties, which are many: a frequency model
-    gives whole groups of triplets the same score, and an arbitrary order
-    among them would make the mAP irreproducible.
-    """
+    """The frequency prior on each ordered pair of true tubelets, over the
+    span that the two share. The order of ties is fixed, so the mAP repeats."""
     tubs = tubelets(doc)
     out = []
     for sub in tubs:
@@ -389,12 +312,8 @@ def frequency_predictions(doc, prior, top_k=10, max_per_video=200):
 # ------------------------------------------------- split, export and slots
 
 def read_split(path):
-    """`{"train", "val", "test"}` clip lists of one training run.
-
-    `split_info` names the test clips and the validation clips. The train
-    clips are the other entries of `video_ids`. A train count that differs
-    from `split_info.clips.train` stops the run.
-    """
+    """`{"train", "val", "test"}` clip lists of one training run. The train
+    clips are the clips that are not test or validation clips."""
     with open(path) as f:
         doc = json.load(f)
     info = doc["split_info"]
@@ -409,13 +328,9 @@ def read_split(path):
 
 
 def read_export(path):
-    """One export, cut into clips.
-
-    Returns `{"model_name", "P", "clips"}`. `clips[c]` holds `frames`, the
-    frame index t of each row, and the rows of `latents`, `bindings` and
-    `gt_boxes`, in frame order. A row id has the form `<clip>/<t:06d>`.
-    `N` is the slot count of the bake, read from `gt_boxes`.
-    """
+    """`{"model_name", "P", "N", "clips"}` of one export. `clips[c]` holds
+    `frames` and the rows of `latents`, `bindings` and `gt_boxes`, in frame
+    order. `N` is the slot count, read from `gt_boxes`."""
     z = np.load(path)
     rows = defaultdict(list)
     for row, fid in enumerate(z["frame_ids"]):
@@ -437,11 +352,9 @@ def read_export(path):
 def dataset_spec(name, root=ROOT, export=None, run=None, truth=None):
     """The export, truth directory and split file of one dataset.
 
-    `export` and `run` name a learned export and the folder of its training
-    run, which holds `loaded_videos.json`. Without them the spec uses the
-    exports of 2026-10-11 and `RUNS`. A run folder without an export stops.
-    `truth` replaces the truth directory of `DATASETS`. With an export and
-    no `truth`, VidVRD takes `OFFICIAL_TRUTH`, the official clips (spec 2.1).
+    `export` and `run` name a learned export and its training run folder.
+    Without them the spec uses `EXPORTS` and `RUNS`. `truth` replaces the
+    truth directory.
     """
     default, truth_dir = DATASETS[name]
     if export is None and run is not None:
@@ -462,20 +375,15 @@ def dataset_spec(name, root=ROOT, export=None, run=None, truth=None):
             "truth": os.path.join(root, truth_dir), "split": split}
 
 
-def track_of_slot(doc, num_slots=NUM_SLOTS):
+def track_of_slot(doc, num_slots):
     """`{slot: tid}`: the inverse of the slot map of the bake."""
     return dict((slot, tid)
                 for tid, slot in slot_of_tid(doc, num_slots).items())
 
 
 def letterbox(box, width, height):
-    """A source box on the 300 by 200 canvas, as the bake places it.
-
-    A copy of `_scale_bbox_to_canvas` in
-    `model/loaders/labeled_objects.py`: one scale for both axes,
-    centred, rounded half up. A copy, because that module is part of the
-    training package.
-    """
+    """A source box on the canvas, as the bake places it: a copy of
+    `_scale_bbox_to_canvas` in `model/loaders/labeled_objects.py`."""
     s = min(CANVAS_W / float(width), CANVAS_H / float(height))
     off_x = (CANVAS_W - width * s) / 2.0
     off_y = (CANVAS_H - height * s) / 2.0
@@ -487,14 +395,10 @@ def letterbox(box, width, height):
             px(box[2] * s + off_x, CANVAS_W), px(box[3] * s + off_y, CANVAS_H))
 
 
-def slot_box_mismatches(doc, clip, num_slots=NUM_SLOTS):
-    """`(checked, off)` for one clip.
-
-    `checked` counts the slot boxes of the export that the slot map fills.
-    `off` counts those that differ by more than 1 canvas pixel from the
-    letterboxed truth box of their track. `off` is 0 when the slot map of
-    this module is the slot map of the bake.
-    """
+def slot_box_mismatches(doc, clip, num_slots):
+    """`(checked, off)`: the filled slot boxes of one clip, and those more
+    than 1 pixel from the true box of their track. `off` is 0 when the slot
+    map here is the slot map of the bake."""
     slots = slot_of_tid(doc, num_slots)
     frames = _boxes_per_frame(doc)
     checked = off = 0
@@ -513,37 +417,29 @@ def slot_box_mismatches(doc, clip, num_slots=NUM_SLOTS):
 
 # ------------------------------------------------------------ the probe
 
-def relation_counts(latents, bindings, P, num_slots=NUM_SLOTS):
-    """`F[r, a, b, p]`: units of row r that bind slots (a, b) with bit (u, p) on.
-
-    The model relation set of the thesis model, section A.4, as counts. A
-    bit is on when it rounds to 1, as in `export_latents.relations_of_state`.
-    Returns an array of shape (rows, num_slots, num_slots, P).
-    """
-    z = np.round(np.asarray(latents, dtype=np.float64))
-    z = z.reshape(len(z), -1, P) > 0
-    b = np.asarray(bindings)
-    out = np.zeros((len(z), num_slots, num_slots, P))
+def relation_counts(latents, bindings, num_preds, num_slots):
+    """`counts[r, a, b, p]`: the units of row r that bind slots (a, b) with
+    bit (u, p) on (thesis model A.4). A bit is on when it rounds to 1."""
+    bits = np.round(np.asarray(latents, dtype=np.float64))
+    bits = bits.reshape(len(bits), -1, num_preds) > 0
+    bindings = np.asarray(bindings)
+    out = np.zeros((len(bits), num_slots, num_slots, num_preds))
     for sa in range(num_slots):
         for sb in range(num_slots):
-            unit = (b[:, :, 0] == sa) & (b[:, :, 1] == sb)
-            out[:, sa, sb, :] = (z & unit[:, :, None]).sum(axis=1)
+            unit = (bindings[:, :, 0] == sa) & (bindings[:, :, 1] == sb)
+            out[:, sa, sb, :] = (bits & unit[:, :, None]).sum(axis=1)
     return out
 
 
-def probe_rows(doc, clip, P, vocabulary=None, num_slots=NUM_SLOTS):
-    """The rows of the readouts for one clip.
-
-    One row for each frame t of the export and each ordered pair of two
-    different slots whose tracks both have a box at t. Returns
-    `(keys, X, Y)`. `keys[i]` is `(t, subject tid, object tid)`. `X[i]`
-    holds the P relation counts of the pair. `Y[i, v]` is 1 when the truth
-    holds name `vocabulary[v]` on the pair at t. `Y` is None when
-    `vocabulary` is None. `num_slots` is N, the slot count of the export.
-    """
+def probe_rows(doc, clip, num_preds, vocabulary, num_slots):
+    """`(keys, X, Y)`: one row for each frame t and each ordered pair of
+    slots whose tracks have a box at t. `keys[i]` is `(t, subject tid, object
+    tid)`, `X` holds the relation counts and `Y` the true names (None when
+    `vocabulary` is None)."""
     track = track_of_slot(doc, num_slots)
     frames = _boxes_per_frame(doc)
-    counts = relation_counts(clip["latents"], clip["bindings"], P, num_slots)
+    counts = relation_counts(clip["latents"], clip["bindings"], num_preds,
+                             num_slots)
     keys, rows = [], []
     for i, t in enumerate(clip["frames"]):
         t = int(t)
@@ -557,7 +453,7 @@ def probe_rows(doc, clip, P, vocabulary=None, num_slots=NUM_SLOTS):
                     continue
                 keys.append((t, track[sa], track[sb]))
                 rows.append(counts[i, sa, sb])
-    X = np.array(rows, dtype=np.float64).reshape(len(keys), P)
+    X = np.array(rows, dtype=np.float64).reshape(len(keys), num_preds)
     if vocabulary is None:
         return keys, X, None
     column = dict((name, v) for v, name in enumerate(vocabulary))
@@ -574,44 +470,33 @@ def probe_rows(doc, clip, P, vocabulary=None, num_slots=NUM_SLOTS):
     return keys, X, Y
 
 
-def ridge_readout(X_train, Y_train, X_eval, alpha=RIDGE_ALPHA):
-    """`(scores, thresholds)` of the ridge readout.
+def ridge_readout(train_counts, train_labels, eval_counts, alpha=RIDGE_ALPHA):
+    """`(scores, thresholds)` of the ridge readout on the eval rows.
 
-    `predicate_probe.ridge_probe_multi` fits on the train rows and scores
-    the train rows and the eval rows. The threshold of name v is the k-th
-    largest train score of v, where k is the count of train rows that hold
-    v. So on the train clips the readout switches name v on at least as
-    often as the truth holds it. A name with no train row gets an infinite
-    threshold, so it is never on.
-
-    The scores are rounded to 9 decimals. Without the rounding, the BLAS
-    thread count moves the last bits, and a frame whose score equals a
-    threshold can flip. Measured on KIT on 2026-10-25: 4 instances changed
-    between 8 threads and 1 thread.
+    The threshold of name v is the k-th largest train score of v, with k the
+    train rows of v. Rounding to 9 decimals keeps the BLAS thread count out.
     """
-    X_train = np.asarray(X_train, dtype=np.float64)
-    X_eval = np.asarray(X_eval, dtype=np.float64).reshape(-1, X_train.shape[1])
+    train_counts = np.asarray(train_counts, dtype=np.float64)
+    eval_counts = np.asarray(eval_counts, dtype=np.float64).reshape(
+        -1, train_counts.shape[1])
     both = np.round(ridge_probe_multi(
-        X_train, Y_train, np.vstack([X_train, X_eval]), alpha=alpha), 9)
-    train, scores = both[:len(X_train)], both[len(X_train):]
-    thresholds = np.full(Y_train.shape[1], np.inf)
-    for v in range(Y_train.shape[1]):
-        k = int(np.asarray(Y_train)[:, v].sum())
+        train_counts, train_labels, np.vstack([train_counts, eval_counts]),
+        alpha=alpha), 9)
+    train, scores = both[:len(train_counts)], both[len(train_counts):]
+    thresholds = np.full(train_labels.shape[1], np.inf)
+    for v in range(train_labels.shape[1]):
+        k = int(np.asarray(train_labels)[:, v].sum())
         if k > 0:
             thresholds[v] = np.sort(train[:, v])[::-1][k - 1]
     return scores, thresholds
 
 
-def one_to_one(X_train, Y_train):
-    """`(names, agreement)`: one name for each FOSAE predicate.
-
-    `names[p]` is the name that holds on the most train rows on which p
-    holds. A tie goes to the first name in vocabulary order. `agreement[p]`
-    is the share of the rows of p that hold `names[p]`. A predicate that
-    never meets a true name gets -1 and agreement 0.
-    """
-    on = (np.asarray(X_train) > 0).astype(np.float64)
-    together = on.T.dot(np.asarray(Y_train, dtype=np.float64))
+def one_to_one(counts, labels):
+    """`(names, agreement)`: the many-to-one map. Each predicate takes the
+    name that holds most often on its rows, or -1. `agreement` is the share
+    of its rows with that name."""
+    on = (np.asarray(counts) > 0).astype(np.float64)
+    together = on.T.dot(np.asarray(labels, dtype=np.float64))
     names = np.full(on.shape[1], -1, dtype=int)
     agreement = np.zeros(on.shape[1])
     for p in range(on.shape[1]):
@@ -621,39 +506,30 @@ def one_to_one(X_train, Y_train):
     return names, agreement
 
 
-# `one_to_one` is the many-to-one map (M-1) of the routes `m1_cv` and
-# `m1_fit`. The route `one_to_one` uses `one_to_one_assignment` instead.
-# The old function name stays for the readers of the results of 2026-10-25.
+# `one_to_one` is the map of the routes m1_cv and m1_fit. The route
+# one_to_one uses `one_to_one_assignment`.
 many_to_one = one_to_one
 
 
-def one_to_one_scores(X_eval, names, agreement, n_names):
-    """`(scores, thresholds)` of the one-to-one map on the eval rows.
-
-    The score of name v on a row is the largest agreement of a predicate
-    that holds on the row and carries name v, and 0 when there is none. A
-    name is on when its score is above 0.
-    """
-    X_eval = np.asarray(X_eval)
-    scores = np.zeros((len(X_eval), n_names))
+def one_to_one_scores(counts, names, agreement, n_names):
+    """`(scores, thresholds)` of a name map: the score of name v on a row is
+    the largest agreement of an on predicate with name v, else 0."""
+    counts = np.asarray(counts)
+    scores = np.zeros((len(counts), n_names))
     for p, v in enumerate(names):
         if v < 0:
             continue
-        hold = X_eval[:, p] > 0
+        hold = counts[:, p] > 0
         scores[hold, v] = np.maximum(scores[hold, v], agreement[p])
     return scores, np.full(n_names, 1e-12)
 
 
-def one_to_one_assignment(X_train, Y_train):
-    """`(names, agreement)` with each true name on at most one predicate.
-
-    The assignment with the largest total agreement wins (the Hungarian
-    method, as in the clustering accuracy of Xie et al. 2016). A predicate
-    with no name, or with no shared row, gets -1 and agreement 0.
-    """
+def one_to_one_assignment(counts, labels):
+    """`(names, agreement)` with each name on one predicate at most, by the
+    Hungarian method (Xie et al. 2016). Other predicates get -1."""
     from scipy.optimize import linear_sum_assignment
-    on = (np.asarray(X_train) > 0).astype(np.float64)
-    together = on.T.dot(np.asarray(Y_train, dtype=np.float64))
+    on = (np.asarray(counts) > 0).astype(np.float64)
+    together = on.T.dot(np.asarray(labels, dtype=np.float64))
     names = np.full(on.shape[1], -1, dtype=int)
     agreement = np.zeros(on.shape[1])
     rows, cols = linear_sum_assignment(-together)
@@ -679,16 +555,41 @@ def probe_matrices(docs, export, clips, vocabulary):
     return X, Y, np.array(owner)
 
 
+def held_rows(docs, export, clips, vocabulary):
+    """`{clip: (keys, X, Y)}`: the probe rows of each clip."""
+    return dict((clip, probe_rows(docs[clip], export["clips"][clip],
+                                  export["P"], vocabulary, export["N"]))
+                for clip in clips)
+
+
+def readout_scores(route, train, held, n_test, alpha=RIDGE_ALPHA):
+    """`(scores, thresholds, names, agreement)` of one readout on the held
+    rows.
+
+    `train` and `held` are `(counts, labels)`. `m1_fit` fits on the first
+    `n_test` held rows, the test clips. `names` is None for `ridge`.
+    """
+    n_names = train[1].shape[1]
+    if route == "ridge":
+        scores, thresholds = ridge_readout(train[0], train[1], held[0], alpha)
+        return scores, thresholds, None, None
+    if route == "m1_cv":
+        names, agreement = one_to_one(train[0], train[1])
+    elif route == "m1_fit":
+        names, agreement = one_to_one(held[0][:n_test], held[1][:n_test])
+    elif route == "one_to_one":
+        names, agreement = one_to_one_assignment(train[0], train[1])
+    else:
+        raise ValueError("unknown route %r" % (route,))
+    scores, thresholds = one_to_one_scores(held[0], names, agreement, n_names)
+    return scores, thresholds, names, agreement
+
+
 def frames_to_instances(doc, keys, scores, thresholds, vocabulary,
                         max_per_video=TOP_RETURNS):
-    """The named relations of each frame, joined into relation instances.
-
-    Name v is on for row i when `scores[i, v] >= thresholds[v]`. A run is a
-    maximal set of consecutive frames t, t+1, ... on which one name is on
-    for one track pair. One run gives one instance [t_b, t_e) with the true
-    boxes of the two tracks on those frames. Its score is the mean of its
-    frame scores. The best `max_per_video` instances stay, high score first.
-    """
+    """The relation instances of a clip: each run of consecutive frames on
+    which one name is on (score at or above its threshold) for one track
+    pair. The score of an instance is the mean of its frame scores."""
     category = dict((so["tid"], so["category"])
                     for so in doc.get("subject/objects", []))
     frames = _boxes_per_frame(doc)
@@ -721,22 +622,17 @@ def frames_to_instances(doc, keys, scores, thresholds, vocabulary,
 
 
 def probe_predictions(docs, export, split, vocabulary, route,
-                      alpha=RIDGE_ALPHA):
-    """`(predictions by clip, diagnostics)` of one naming route.
-
-    `route` is one of `ROUTES`. `ridge`, `m1_cv` and `one_to_one` fit on the
-    rows of the train clips. `m1_fit` fits on the rows of the test clips,
-    the headline set, and uses that map on the validation clips too.
-    `fosae_names` keeps the names `pred_<p>`. All routes predict on the test
-    clips and the validation clips.
-    """
-    P, N = export["P"], export["N"]
-    X_train, Y_train, _ = probe_matrices(docs, export, split["train"],
-                                         vocabulary)
+                      alpha=RIDGE_ALPHA, train=None, rows=None):
+    """`(predictions by clip, diagnostics)` of one route on the test and
+    validation clips. `train` is `probe_matrices` of the train clips and
+    `rows` is `held_rows` of the held clips. Both are built when absent."""
+    P = export["P"]
     held = split["test"] + split["val"]
-    rows = dict((clip, probe_rows(docs[clip], export["clips"][clip], P,
-                                  vocabulary, N))
-                for clip in held)
+    if train is None:
+        train = probe_matrices(docs, export, split["train"], vocabulary)
+    if rows is None:
+        rows = held_rows(docs, export, held, vocabulary)
+    X_train, Y_train = train[0], train[1]
     X_eval = np.vstack([rows[c][1] for c in held] + [np.zeros((0, P))])
     Y_eval = np.vstack([rows[c][2] for c in held]
                        + [np.zeros((0, len(vocabulary)))])
@@ -747,34 +643,26 @@ def probe_predictions(docs, export, split, vocabulary, route,
         "train_positives": dict((name, int(Y_train[:, v].sum()))
                                 for v, name in enumerate(vocabulary)),
     }
-    if route == "ridge":
-        scores, thresholds = ridge_readout(X_train, Y_train, X_eval, alpha)
-        diagnostics["alpha"] = alpha
-        diagnostics["thresholds"] = dict(
-            (name, float(thresholds[v]) if np.isfinite(thresholds[v])
-             else None)
-            for v, name in enumerate(vocabulary))
-    elif route in ("m1_cv", "m1_fit", "one_to_one"):
-        if route == "m1_cv":
-            names, agreement = one_to_one(X_train, Y_train)
-        elif route == "m1_fit":
-            n_test = sum(len(rows[c][0]) for c in split["test"])
-            names, agreement = one_to_one(X_eval[:n_test], Y_eval[:n_test])
-        else:
-            names, agreement = one_to_one_assignment(X_train, Y_train)
-        scores, thresholds = one_to_one_scores(X_eval, names, agreement,
-                                               len(vocabulary))
-        diagnostics["map"] = dict(
-            (str(p), vocabulary[v] if v >= 0 else None)
-            for p, v in enumerate(names))
-        diagnostics["agreement"] = dict(
-            (str(p), float(a)) for p, a in enumerate(agreement))
-    elif route == "fosae_names":
+    if route == "fosae_names":
         names_out = ["pred_%d" % p for p in range(P)]
         scores = X_eval
         thresholds = np.full(P, 0.5)
     else:
-        raise ValueError("unknown route %r" % (route,))
+        n_test = sum(len(rows[c][0]) for c in split["test"])
+        scores, thresholds, names, agreement = readout_scores(
+            route, (X_train, Y_train), (X_eval, Y_eval), n_test, alpha)
+        if names is None:
+            diagnostics["alpha"] = alpha
+            diagnostics["thresholds"] = dict(
+                (name, float(thresholds[v]) if np.isfinite(thresholds[v])
+                 else None)
+                for v, name in enumerate(vocabulary))
+        else:
+            diagnostics["map"] = dict(
+                (str(p), vocabulary[v] if v >= 0 else None)
+                for p, v in enumerate(names))
+            diagnostics["agreement"] = dict(
+                (str(p), float(a)) for p, a in enumerate(agreement))
     predictions = {}
     lo = 0
     for clip in held:
@@ -792,12 +680,8 @@ OFFICIAL_KEYS = ("mAP", "R@50", "R@100", "P@1", "P@5", "P@10")
 
 
 def choice_b(name, rows, date=None):
-    """`{"all_zero": True, "date"}` when `fosae_names` scores 0 everywhere.
-
-    Spec 3.3: each of the six official numbers of `fosae_names` must be 0
-    on each clip set. A number above 0 raises SystemExit with the dataset,
-    the clip set, the number and the value, and the work stops.
-    """
+    """`{"all_zero": True, "date"}` when the six official numbers of
+    `fosae_names` are 0 on each clip set. A number above 0 stops the run."""
     for row in rows:
         if row["predictor"] != "fosae_names":
             continue
@@ -823,12 +707,8 @@ def _jsonable(pred):
 
 
 def write_predictions(path, predictions, details):
-    """Write one prediction file in the official JSON form and read it back.
-
-    The form is the one of `docs/mm21-gdc/assets/submission-task1.json` in
-    the official clone. The return value is the `results` part as read
-    from disk, so the evaluator scores the file and not a copy in memory.
-    """
+    """Write one prediction file in the official JSON form and return its
+    `results` as read back, so that the evaluator scores the file."""
     payload = {"version": "VERSION 1.0",
                "results": dict((vid, [_jsonable(p) for p in preds])
                                for vid, preds in sorted(predictions.items())),
@@ -845,13 +725,9 @@ def _rel(path):
 
 
 def run_dataset(spec, out_dir, official, crosscheck=None):
-    """Score the four predictors on one dataset and write the files.
-
-    `spec` holds `name`, `export`, `truth` and `split`. `official` and
-    `crosscheck` are `(evaluate, record)` pairs from `pinned_evaluator`.
-    Writes `predictions_<name>_<predictor>.json` and `metrics_<name>.json`
-    into `out_dir`, and returns the metrics.
-    """
+    """Score every predictor on one dataset, write the prediction files and
+    `metrics_<name>.json` into `out_dir`, and return the metrics. `official`
+    and `crosscheck` come from `pinned_evaluator`."""
     name = spec["name"]
     split = read_split(spec["split"])
     export = read_export(spec["export"])
@@ -881,13 +757,16 @@ def run_dataset(spec, out_dir, official, crosscheck=None):
             (c, frequency_predictions(docs[c], prior, TOP_K, TOP_RETURNS))
             for c in held),
     }
+    train = probe_matrices(docs, export, split["train"], vocabulary)
+    rows_held = held_rows(docs, export, held, vocabulary)
     probe = {}
     for route in ROUTES:
         predictions[route], probe[route] = probe_predictions(
-            docs, export, split, vocabulary, route)
+            docs, export, split, vocabulary, route, train=train,
+            rows=rows_held)
 
     from metrics import naming
-    X_tr, Y_tr, c_tr = probe_matrices(docs, export, split["train"], vocabulary)
+    X_tr, Y_tr, c_tr = train
     X_te, Y_te, _ = probe_matrices(docs, export, split["test"], vocabulary)
     m1, _ = one_to_one(X_tr, Y_tr)
     pred_of_name, coverage = naming.true_name_direction(X_tr, Y_tr)
@@ -1022,10 +901,7 @@ def load_metrics(out_dir):
 
 
 def _row(metrics, clipset, predictor):
-    """The row of one clip set and one predictor, or None when it is absent.
-
-    A metrics file of an older run has no row for the newer predictors.
-    """
+    """The row of one clip set and one predictor, or None when it is absent."""
     for r in metrics["rows"]:
         if r["clips"] == clipset and r["predictor"] == predictor:
             return r
@@ -1033,11 +909,8 @@ def _row(metrics, clipset, predictor):
 
 
 def _shown(metrics, clipset):
-    """The rows of the report tables, in `PREDICTORS` order.
-
-    A predictor with no row drops. `fosae_names` drops when choice b found
-    six zeros (spec 3.3).
-    """
+    """The rows of the report tables, in `PREDICTORS` order. `fosae_names`
+    drops when choice b found six zeros."""
     zero = (metrics.get("choice_b") or {}).get("all_zero") is True
     out = []
     for predictor in PREDICTORS:

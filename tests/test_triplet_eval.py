@@ -327,7 +327,7 @@ class TestSplitExportSlots(unittest.TestCase):
                          [0, 0, 1, 1, 1, 1, 0, 0, 0, 0])
 
     def test_the_larger_track_takes_slot_zero(self):
-        self.assertEqual(te.track_of_slot(_doc("a")), {0: 0, 1: 1})
+        self.assertEqual(te.track_of_slot(_doc("a"), 3), {0: 0, 1: 1})
 
     def test_letterbox_of_a_full_640_by_360_frame(self):
         # s = 0.46875 and the bars are 15.625 high: hand arithmetic.
@@ -336,9 +336,9 @@ class TestSplitExportSlots(unittest.TestCase):
 
     def test_the_slot_check_finds_a_moved_box(self):
         clip = te.read_export(self.spec["export"])["clips"]["s1"]
-        self.assertEqual(te.slot_box_mismatches(_doc("s1"), clip), (20, 0))
+        self.assertEqual(te.slot_box_mismatches(_doc("s1"), clip, 3), (20, 0))
         clip["gt_boxes"][4, 1] += 5
-        self.assertEqual(te.slot_box_mismatches(_doc("s1"), clip), (20, 1))
+        self.assertEqual(te.slot_box_mismatches(_doc("s1"), clip, 3), (20, 1))
 
 
 # ------------------------------------------------------------ the probe
@@ -350,7 +350,7 @@ class TestRelationCounts(unittest.TestCase):
         # Unit 2 binds (1, 0) with predicate 1 on.
         latents = np.array([[1, 0, 1, 0, 0, 1]])
         bindings = np.array([[[0, 1], [0, 1], [1, 0]]])
-        F = te.relation_counts(latents, bindings, P=2)
+        F = te.relation_counts(latents, bindings, 2, 3)
         self.assertEqual(F.shape, (1, 3, 3, 2))
         self.assertEqual(F[0, 0, 1].tolist(), [2.0, 0.0])
         self.assertEqual(F[0, 1, 0].tolist(), [0.0, 1.0])
@@ -365,7 +365,7 @@ class TestProbeRows(unittest.TestCase):
                      "bindings": bindings, "gt_boxes": boxes}
 
     def test_one_row_for_each_frame_and_ordered_pair(self):
-        keys, X, Y = te.probe_rows(_doc("a"), self.clip, 2, ["in", "on"])
+        keys, X, Y = te.probe_rows(_doc("a"), self.clip, 2, ["in", "on"], 3)
         self.assertEqual(len(keys), 20)
         self.assertEqual(keys[0], (0, 0, 1))
         self.assertEqual(keys[1], (0, 1, 0))
@@ -373,7 +373,7 @@ class TestProbeRows(unittest.TestCase):
         self.assertEqual(Y.shape, (20, 2))
 
     def test_targets_mark_the_true_frames_of_the_pair(self):
-        keys, X, Y = te.probe_rows(_doc("a"), self.clip, 2, ["in", "on"])
+        keys, X, Y = te.probe_rows(_doc("a"), self.clip, 2, ["in", "on"], 3)
         on = [keys[i] for i in range(len(keys)) if Y[i, 1] == 1]
         self.assertEqual(on, [(t, 0, 1) for t in range(2, 6)])
         self.assertEqual(Y[:, 0].sum(), 0)
@@ -381,7 +381,7 @@ class TestProbeRows(unittest.TestCase):
     def test_a_frame_where_one_track_has_no_box_has_no_row(self):
         doc = _doc("a")
         doc["trajectories"][7] = doc["trajectories"][7][:1]
-        keys, _, _ = te.probe_rows(doc, self.clip, 2)
+        keys, _, _ = te.probe_rows(doc, self.clip, 2, None, 3)
         self.assertEqual(len(keys), 18)
         self.assertNotIn(7, [k[0] for k in keys])
 
