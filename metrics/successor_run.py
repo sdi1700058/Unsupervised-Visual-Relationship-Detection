@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
 """Successor prediction on the sources of one dataset, as JSON and a table.
 
-Spec sections 5 and 5.1 of
-`workbench/notes/plans/2026-10-30-evaluation-design.md`. Each learned export
-comes with the run folder that holds its split. The random source (the main
-worst case), R1 and R2 come from the first export, over the seeds. The oracle export holds the rows of the first
-export. A hypercube control and the no-change prediction come with every
-run::
+Each learned export comes with the run folder that holds its split. The
+random sources come from the first export, one per seed. An oracle export
+holds the rows of the first export. Every run adds a hypercube control and
+the no-change prediction. The method is in `successor.py`::
 
     .venv-local/bin/python metrics/successor_run.py --dataset se \\
         --pair EXPORT.npz RUN_DIR [--pair EXPORT.npz RUN_DIR ...] \\
         [--oracle ORACLE.npz] [--det] --out workbench/eval/successor/<date>/
-
-numpy and the standard library, Python 3.6.
 """
 
 import argparse
@@ -27,25 +23,18 @@ from metrics.liveness import distinct_latents
 from metrics.sources import SEEDS, clip_of, frame_of, load_source, \
     read_split, row_split
 
+# random: uniform bits. R1: bits at the learned rate. R2: rows shuffled per clip.
 RANDOM_SOURCES = ("random", "R1", "R2")
 
 
 def _dead(latents):
-    """True when the rows hold one distinct latent or none.
-
-    "Dead" here means one distinct latent, as `metrics/liveness.py` counts
-    it. `tools/analysis/export_liveness.py` uses another rule: no bit on.
-    """
+    """True when the rows hold one distinct latent or none (`liveness.py`)."""
     return distinct_latents(latents) <= 1
 
 
 def _segments(frame_ids):
-    """The clip key of each row for Det: `<clip>#<segment>`.
-
-    The segment number starts at 0 in each clip. It grows by 1 at each
-    frame gap, where the frame numbers of two rows differ by a value other
-    than 1 (spec 2.3). So no transition steps over a gap.
-    """
+    """The key `<clip>#<segment>` of each row, so that no transition crosses
+    a frame gap. The segment number starts at 0 and grows at each gap."""
     out, before, segment = [], None, 0
     for fid in frame_ids:
         clip, t = clip_of(fid), frame_of(fid)
@@ -59,11 +48,8 @@ def _segments(frame_ids):
 
 
 def _det(latents, frame_ids, split):
-    """Det of `metrics/m6_determinism.py` on the test rows, a diagnostic.
-
-    Each clip splits at its frame gaps first, so Det sees the transitions
-    of spec 2.3 only.
-    """
+    """The determinism (Det) of `m6_determinism.py` on the test rows, split
+    at the frame gaps. A diagnostic only."""
     from metrics.m6_determinism import analyse
     rows = np.where(split == "test")[0]
     clips = _segments([frame_ids[i] for i in rows])
@@ -71,18 +57,23 @@ def _det(latents, frame_ids, split):
 
 
 def _rows(source, tag, latents, frame_ids, labels, split, units, rules, det):
+    """One row per unit and rule, scored on test and on test plus val."""
     det_value = _det(latents, frame_ids, split) if det else None
     dead = _dead(latents)
+    test_only, test_val = ("test",), ("test", "val")
+    cand_test = sp.candidate_latents(latents, split, test_only)
+    cand_test_val = sp.candidate_latents(latents, split, test_val)
     out = []
     for unit in units:
         for rule in rules:
             out.append({"source": source, "repeat_or_seed": tag, "unit": unit,
                         "rule": rule, "dead": dead, "det": det_value,
-                        "result": sp.evaluate(latents, frame_ids, labels,
-                                              split, unit, rule),
+                        "result": sp.evaluate(
+                            latents, frame_ids, labels, split, unit, rule,
+                            test_only, cand_test),
                         "result_test_val": sp.evaluate(
                             latents, frame_ids, labels, split, unit, rule,
-                            test_splits=("test", "val"))})
+                            test_val, cand_test_val)})
     return out
 
 
@@ -97,7 +88,7 @@ def _range(rows, source, unit, rule, key):
 
 
 def _summary(rows, units, rules):
-    """`{source: {unit: {rule: {key: range}}}}` for learned and the random sources."""
+    """`{source: {unit: {rule: {key: range}}}}` for the learned and random sources."""
     out = {}
     for source in ("learned",) + RANDOM_SOURCES:
         out[source] = {}
@@ -112,7 +103,11 @@ def _summary(rows, units, rules):
 
 def run(dataset, pairs, oracle=None, units=sp.UNITS, rules=sp.RULES,
         seeds=SEEDS, level="pt", det=False, labels=None):
-    """Every row of one dataset. VidVRD has no labels and gives no rows."""
+    """Every row of one dataset. VidVRD has no labels and gives no rows.
+
+    `level` is for HA-ViD only: "pt" is the primitive task, "aa" the atomic
+    action.
+    """
     first = load_source(pairs[0][0], "learned")
     frame_ids = list(first["frame_ids"])
     if labels is None:
@@ -141,8 +136,9 @@ def run(dataset, pairs, oracle=None, units=sp.UNITS, rules=sp.RULES,
             s = load_source(pairs[0][0], source, seed)
             rows += _rows(source, seed, s["latents"], frame_ids, labels,
                           split, units, rules, False)
-    hz, hf, hl, hs = sp.hypercube()
-    rows += _rows("hypercube", 0, hz, hf, hl, hs, units, rules, False)
+    cube_latents, cube_frames, cube_labels, cube_split = sp.hypercube()
+    rows += _rows("hypercube", 0, cube_latents, cube_frames, cube_labels,
+                  cube_split, units, rules, False)
     result["summary"] = _summary(rows, units, rules)
     return result
 
@@ -164,8 +160,7 @@ def _line(cells):
 def _row_line(r, res, clips):
     """One table line of one row, for one clip set (test or test plus val).
 
-    A row with no known test transition has no model numbers. It still
-    shows its transition counts, its applicability and its XOR numbers.
+    A row with no known test transition shows dashes for the model numbers.
     """
     c, x = res["counts"], res.get("xor") or {}
     m, nc = res["model"], res["no_change"]
@@ -200,7 +195,7 @@ def _range_str(rng):
 
 
 def _summary_table(summary):
-    """A small Markdown table: lowest, mean and highest of the test micro
+    """A Markdown table of the lowest, mean and highest test micro values of
     bit error, exact share and Hits@1, for each source, unit and rule."""
     cols = ("source", "unit", "rule", "bit error (low / mean / high)",
             "exact (low / mean / high)", "Hits@1 (low / mean / high)")
@@ -216,12 +211,10 @@ def _summary_table(summary):
 
 
 def table(result):
-    """One Markdown table of the result, then the summary of section 5.1.
+    """One Markdown table of the result, then the summary table.
 
-    Each row of `result["rows"]` gives two lines: `clips` holds "test" for
-    `result` and "test+val" for `result_test_val`. The summary comes from
-    `result["rows"]`, never from `result["summary"]`, so that `table` also
-    reads the JSON of an older run whose summary has another shape.
+    Each row gives a "test" line and a "test+val" line. The summary comes
+    from the rows, so the JSON of an older run also gives a table.
     """
     if not result["rows"]:
         return "%s: no action labels, so -.\n" % result["dataset"]
@@ -242,6 +235,7 @@ def main(argv=None):
     ap.add_argument("--pair", nargs=2, action="append", required=True,
                     metavar=("EXPORT", "RUN_DIR"))
     ap.add_argument("--oracle")
+    # HA-ViD label level: "pt" primitive task, "aa" atomic action.
     ap.add_argument("--level", default="pt", choices=("pt", "aa"))
     ap.add_argument("--det", action="store_true")
     ap.add_argument("--out", required=True)

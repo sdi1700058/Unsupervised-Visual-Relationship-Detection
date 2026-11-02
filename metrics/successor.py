@@ -1,12 +1,10 @@
 """Successor prediction: does each action change the bits the same way?
 
-Sections 5 and 5.1 of `workbench/notes/plans/2026-10-30-evaluation-design.md`.
-The effects of an action come from its train transitions. The prediction of
-a test transition is (z0 minus DEL) plus ADD. Latplan (JAIR 2022, sections
-10.5 and 10.6), Cube-Space AE (Theorem 2), Stern et al. (2025) and C-SWM
-(Kipf et al. 2020) name the numbers.
-
-numpy and the standard library, Python 3.6.
+Each action learns ADD and DEL from its train transitions. The prediction of
+a test transition is (z0 minus DEL) plus ADD, the constant effect of
+Cube-Space AE (Theorem 2). The measures follow Latplan (JAIR 2022, section
+10.5), Stern et al. (2025) and C-SWM (Kipf et al. 2020).
+Run it with `metrics/successor_run.py`. numpy, Python 3.6.
 """
 
 import numpy as np
@@ -20,9 +18,8 @@ RULES = ("union", "safe")
 def segment_transitions(frame_ids, labels):
     """`(pre, suc, act)`: one transition for each run of one label in a clip.
 
-    A run is a maximal stretch of rows of one clip, in row order, with one
-    non-empty label. Its transition goes from its first row to its last row.
-    A run of one row gives no transition.
+    The transition goes from the first row of the run to its last row.
+    An empty label or a run of one row gives no transition.
     """
     pre, suc, act = [], [], []
     start, n = 0, len(frame_ids)
@@ -54,10 +51,9 @@ TRANSITIONS = {"segment": segment_transitions,
 def learn_effects(z0, z1, act, rule="union"):
     """`{action: (add, delete, pre, count)}` from the train transitions.
 
-    The union rule is Cube-Space AE, Theorem 2. The safe rule of SAM learning
-    keeps a bit in ADD only if every post-state holds it. It keeps a bit in
-    DEL only if no post-state holds it. `pre` holds 1 or 0 where every pre-state agrees
-    and -1 elsewhere, the precondition of SAM learning.
+    "union" is Cube-Space AE. "safe" (SAM learning) keeps only the bits that
+    every post-state agrees on. `pre` is 1 or 0 where all pre-states agree,
+    else -1.
     """
     if rule not in RULES:
         raise ValueError("rule %r is not one of %r" % (rule, RULES))
@@ -80,8 +76,7 @@ def learn_effects(z0, z1, act, rule="union"):
 def predict(z0, act, effects):
     """`(z_hat, known)`: (z0 minus DEL) plus ADD where the action has effects.
 
-    A transition whose action has no train transition keeps z0 and gets
-    `known` False.
+    An action with no train transition keeps z0 and gets `known` False.
     """
     z_hat = z0.astype(bool).copy()
     known = np.zeros(len(z0), dtype=bool)
@@ -96,10 +91,8 @@ def predict(z0, act, effects):
 def hypercube(n_bits=12, n_actions=6, n_transitions=600, seed=0):
     """A positive control: random states of a world with constant effects.
 
-    Each action sets some bits to 1 and others to 0 in any state, the STRIPS
-    case without a precondition. Each transition is one clip of two rows with
-    the label of its action. The first 70 % of the clips are train and the
-    rest test. Returns `(latents, frame_ids, labels, split)`.
+    Each transition is a clip of two rows. The first 70 % of the clips are
+    train. Returns `(latents, frame_ids, labels, split)`.
     """
     rng = np.random.RandomState(seed)
     add = rng.rand(n_actions, n_bits) < 0.2
@@ -120,11 +113,10 @@ def hypercube(n_bits=12, n_actions=6, n_transitions=600, seed=0):
 
 
 def effect_counts(z0, z1, z_hat):
-    """Per transition `(tp, fp, fn)` of Stern et al. 2025.
+    """Per transition `(tp, fp, fn)` of Stern et al. 2025, over changed bits.
 
-    A changed bit is one new literal. TP counts the bits that both the model
-    and the data change. FP counts the bits that only the model changes. FN
-    counts the bits that only the data changes.
+    TP: both the model and the data change the bit. FP: only the model.
+    FN: only the data.
     """
     cm, c = z_hat != z0, z1 != z0
     return (cm & c).sum(axis=1), (cm & ~c).sum(axis=1), (c & ~cm).sum(axis=1)
@@ -133,8 +125,7 @@ def effect_counts(z0, z1, z_hat):
 def stern_pr(tp, fp, fn):
     """`(precision, recall)` from summed counts.
 
-    Stern et al. set P = 1 and R = 0 when TP + FP = 0. We set R = 1 when
-    TP + FN = 0 and TP + FP > 0, because nothing changed to recall.
+    TP + FP = 0 gives (1, 0), as in Stern et al. TP + FN = 0 alone gives R = 1.
     """
     if tp + fp == 0:
         return 1.0, 0.0
@@ -155,12 +146,10 @@ def applicable(z0, act, effects):
 
 
 def ranks(z_hat, z1, candidates, chunk=512):
-    """The rank of each true successor among the candidate latents.
+    """The Hamming rank of each true successor among the candidates.
 
-    The distance is the Hamming distance. Each candidate closer than the
-    truth adds 1, and each other candidate at the same distance adds one
-    half. Each true successor must be one of the candidates, or the
-    function stops.
+    A closer candidate adds 1 and a tie adds 0.5. A true successor that is
+    not a candidate stops the function.
     """
     cand_set = {row.tobytes() for row in np.ascontiguousarray(candidates, dtype=np.int8)}
     for row in np.ascontiguousarray(z1, dtype=np.int8):
@@ -181,8 +170,8 @@ def ranks(z_hat, z1, candidates, chunk=512):
 
 
 def xor_summary(effects):
-    """The XOR bits of each action and the worst-case action count after
-    compilation, as a base-2 logarithm (Latplan section 10.6, adapted)."""
+    """The XOR bits (in both ADD and DEL) of each action, and the log2 of the
+    action count after each XOR bit splits its action in two (Latplan 10.6)."""
     x = np.array([int((e[0] & e[1]).sum()) for e in effects.values()])
     if len(x) == 0:
         return {"xor_mean": None, "xor_max": None,
@@ -228,16 +217,18 @@ def _scores(z0, z1, z_hat, act, candidates):
             "stern": _stern(tp, fp, fn, act)}
 
 
-def evaluate(latents, frame_ids, labels, split, unit, rule,
-             test_splits=("test",)):
-    """Every number of spec 5.1 for one source, one unit and one rule.
+def candidate_latents(latents, split, test_splits=("test",)):
+    """The distinct latents of the test rows, the candidates of `ranks`."""
+    z = np.asarray(latents).astype(np.int8)
+    return np.unique(z[np.isin(split, test_splits)], axis=0)
 
-    `split` holds the split of each row. Effects fit on the train rows. The
-    function scores the model and the no-change prediction on the test
-    rows. The keys
-    are `model`, `no_change`, `state_difference`, `applicability_recall`,
-    `xor` and `counts`. `counts` holds `rows_without_label`, the rows of
-    `labels` that hold the empty string.
+
+def evaluate(latents, frame_ids, labels, split, unit, rule,
+             test_splits=("test",), candidates=None):
+    """Every number for one source, one unit and one rule.
+
+    Effects fit on the train rows. The model and the no-change prediction
+    get scores on the test rows. Pass `candidates` to skip their computation.
     """
     z = np.asarray(latents).astype(np.int8)
     pre, suc, act = TRANSITIONS[unit](frame_ids, labels)
@@ -246,8 +237,8 @@ def evaluate(latents, frame_ids, labels, split, unit, rule,
     effects = learn_effects(z[pre[train]], z[suc[train]], act[train], rule)
     z0, z1, a = z[pre[test]], z[suc[test]], act[test]
     z_hat, known = predict(z0, a, effects)
-    test_rows = np.isin(split, test_splits)
-    candidates = np.unique(z[test_rows], axis=0)
+    if candidates is None:
+        candidates = candidate_latents(z, split, test_splits)
     k0, k1, kh, ka = z0[known], z1[known], z_hat[known], a[known]
     train_counts = np.array([e[3] for e in effects.values()])
     return {
