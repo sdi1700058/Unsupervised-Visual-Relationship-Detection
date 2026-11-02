@@ -1,59 +1,15 @@
 #!/usr/bin/env python3
-"""The ceiling for the thesis question: perfect relations, fed to a planner.
+"""The relation oracle: a planner export whose latents are annotated relations.
 
-**What an oracle is here.** A *source of state*, not a metric. Every evaluation
-method in this project consumes a planner export; an oracle builds that export
-from the annotations instead of from a trained model, so a method can be run on
-perfect input and on learned input and the two compared. That is what a "paired
-combination" means -- one dataset, one method, both sources.
-
-**Why this one exists beside `planner/position_oracle.py`.**
-`planner/position_oracle.py` builds the state from ground-truth **boxes**,
-which answers "can a classical planner do frame interpolation from a binary
-state at all". That is a ceiling on the planner and it says nothing about
-relations. It is not an upper bound in box space either (THESIS-MODEL H.8).
-
-The thesis asks whether FOSAE's **relations** are plannable. Until 2026-09-07
-ground-truth relations had never been fed to a planner anywhere in this
-project: `relation_instances` was read by `compositional.py` and `m7_map.py`,
-and both are scorers. So there was no ceiling for the question actually being
-asked. This is that ceiling. **If a planner cannot use perfect relations, no
-amount of training would have helped.**
-
-**The encoding.** VidVRD and VidOR annotate relations as
-
-    {"subject_tid": 0, "predicate": "stand_behind", "object_tid": 1,
-     "begin_fid": 0, "end_fid": 30}
-
-so the true relation set at frame `f` is every instance with
-`begin_fid <= f < end_fid`. Verified against the data: `end_fid` is exclusive
-and never exceeds the trajectory length; relations are annotated in 30-frame
-segments.
-
-The state is one bit per (ordered object pair, predicate). Ordered, because
-`dog bites frisbee` is not `frisbee bites dog`. Self-pairs are absent from the
-layout, so no bit can encode an object related to itself. The width is
-`num_objs * (num_objs - 1) * len(vocabulary)`.
-
-**Slots come from `tid`, fixed once for the whole clip**, for the reason
-`puzzle_vidvrd._slot_order_by_tid` gives: a slot that means a different object
-in consecutive frames turns a non-transition into a transition.
-
-**The vocabulary is per clip by default** and travels in the export. A global
-vocabulary would make two clips' latents comparable bit for bit, but it also
-makes the state mostly zeros and the mined action set enormous. `--vocabulary`
-takes a file when clips must be compared directly.
-
-**Boxes are still in the export.** The relational state is what the planner
-plans over; `gt_boxes` is what a method scores against. A ground-truth state
-decodes to the ground-truth boxes of the frame it came from, so
-`decoded_boxes` is `gt_boxes` -- exact by construction rather than by lookup.
+It gives the ceiling for the thesis question: can a planner use perfect
+relations? The state has one bit per ordered object pair and predicate.
+A relation holds on frames `begin_fid <= f < end_fid`. The slots follow the
+bake order of `slot_of_tid`. The vocabulary is the clip's own predicates, or
+the file `--vocabulary`. `decoded_boxes` is `gt_boxes`.
 
     python3 planner/relation_oracle.py \\
         data/video/vidvrd/annotations/train/ILSVRC2015_train_00005003.json \\
         --out eval/exports/reloracle-5003.npz --max-objects 3
-
-Standard library and numpy only, Python 3.6 clean.
 """
 
 import argparse
@@ -88,28 +44,10 @@ def _pair_index(num_objs):
 
 
 def slot_of_tid(doc, num_objs):
-    """`{tid: slot}`, fixed for the whole clip.
+    """`{tid: slot}` for the whole clip, ranked by box area, frame count, tid.
 
-    Ranked by total box area over the clip, then by how many frames the track
-    appears in, then by tid so the order is total. Tracks past `num_objs` get
-    no slot and their relations are dropped and counted, rather than rotating
-    into whichever slot happens to be free.
-
-    **THE KEY IS THE BAKE'S AND MUST STAY THAT WAY.**
-    `model/loaders/vidvrd.py:_slot_order_by_tid` decides which object
-    FOSAE sees in slot *i*, so it alone defines what a slot means, and
-    `metrics/box_geometry.py` and `metrics/predicate_probe.py`
-    follow it. This function ranked frame count first from 2026-09-07 until
-    2026-10-11. The bake's key went in at 10:50:06 that day and this one at
-    11:45:14 with the two terms the other way round, which reads as a slip
-    rather than a choice: nothing argues for frame count anywhere.
-
-    Measured 2026-10-11, the two keys disagreed on 62 per cent of the KIT
-    role clips, 45 of Something-Else, 16 of HA-ViD and 2 of VidVRD. Nothing
-    under `eval/` was produced by the old key: no file there has changed
-    since 2026-09-07, and the probes import `predicate_probe` and never this
-    module. Frame count is also the weaker key, because it ties on 227 track
-    pairs of the KIT clips where area ties on none.
+    This key must stay equal to `model/loaders/vidvrd.py:_slot_order_by_tid`.
+    Tracks past `num_objs` get no slot.
     """
     count, area = {}, {}
     for frame in doc.get("trajectories", []):
@@ -126,11 +64,11 @@ def slot_of_tid(doc, num_objs):
     return dict((tid, slot) for slot, tid in enumerate(ranked[:num_objs]))
 
 
-def states_from_annotation(doc, num_objs=3, vocab=None):
+def states_from_annotation(doc, num_objs, vocab=None):
     """`(states, vocab, stats)` for one clip.
 
     `states` is `(n_frames, pair_count * len(vocab))` int8. `vocab` defaults to
-    the clip's own predicates; pass one to compare clips bit for bit.
+    the clip's own predicates. Pass one to compare clips bit for bit.
     """
     vocab = list(vocabulary(doc) if vocab is None else vocab)
 
@@ -150,8 +88,7 @@ def states_from_annotation(doc, num_objs=3, vocab=None):
         s_slot = slots.get(r.get("subject_tid"))
         o_slot = slots.get(r.get("object_tid"))
         if s_slot is None or o_slot is None or s_slot == o_slot:
-            # A relation naming a track with no slot cannot be placed. Counted
-            # rather than guessed: putting it in slot 0 would invent a fact.
+            # A track with no slot: count the relation, do not place it.
             stats["dropped_unmapped"] += 1
             continue
         p = index_of.get(r.get("predicate"))
@@ -170,7 +107,7 @@ def states_from_annotation(doc, num_objs=3, vocab=None):
     return states, vocab, stats
 
 
-def boxes_from_annotation(doc, num_objs=3):
+def boxes_from_annotation(doc, num_objs):
     """`(n_frames, num_objs, 4)` boxes in the same slot order as the states."""
     slots = slot_of_tid(doc, num_objs)
     frames = doc.get("trajectories", [])
@@ -186,7 +123,7 @@ def boxes_from_annotation(doc, num_objs=3):
     return out
 
 
-def build_export(path, out_path, num_objs=3, vocab_path=None):
+def build_export(path, out_path, num_objs, vocab_path=None):
     """Write a planner export whose latents are ground-truth relations."""
     with open(path) as handle:
         doc = json.load(handle)
@@ -201,9 +138,8 @@ def build_export(path, out_path, num_objs=3, vocab_path=None):
 
     if not vocab or states.shape[1] == 0:
         raise SystemExit(
-            "%s annotates no relations, so there is no relational state to "
-            "build. An all-zero export would read downstream as a planner "
-            "that solved nothing, which is a different claim." % path)
+            "%s annotates no relations, so there is no state to build."
+            % path)
     if not stats["n_transitions"]:
         sys.stderr.write(
             "warning: no relation changes anywhere in %s, so this clip holds "
@@ -219,14 +155,11 @@ def build_export(path, out_path, num_objs=3, vocab_path=None):
         out_path,
         latents=states.astype(np.int8),
         gt_boxes=boxes,
-        # A ground-truth state decodes to the ground-truth boxes of the frame
-        # it came from, exactly, so there is no lookup and no fallback.
+        # A true state decodes to the true boxes of its frame.
         decoded_boxes=boxes,
         n_bits=np.int64(states.shape[1]),
         model_name=np.str_("relation-oracle"),
-        # The slot order, so that nothing downstream recomputes it. Four
-        # places in this repository used to derive it and one of them had
-        # the wrong key for a month, `slot_of_tid` above.
+        # The slot order, so that nothing downstream computes it again.
         slot_of_tid=np.str_(json.dumps(stats["slot_of_tid"])),
         frame_ids=frame_ids,
         predicates=np.array(vocab, dtype="U64"),
@@ -240,7 +173,8 @@ def main(argv=None):
     ap.add_argument("annotation", nargs="+", help="VidVRD/VidOR json")
     ap.add_argument("--out", default=None, help="output npz (single input)")
     ap.add_argument("--out-dir", default=None, help="output dir (many inputs)")
-    ap.add_argument("--max-objects", type=int, default=3)
+    ap.add_argument("--max-objects", type=int, required=True,
+                    help="the number of object slots N")
     ap.add_argument("--vocabulary", default=None,
                     help="one predicate per line, to compare clips directly")
     a = ap.parse_args(argv)
