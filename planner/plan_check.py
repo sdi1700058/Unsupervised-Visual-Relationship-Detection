@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Plan 4b: decode the states of each plan and judge it valid and optimal.
+
+The method is the method of Latplan (ama3-planner, `validate_transitions` and
+`check_states`). A plan is valid when it was found and every decoded state and
+every transition passes all four rules of `planner/plan_validity.py`. Valid is
+true or false for each plan, not a rate.
+
+The displacement bound comes from the true boxes of neighbouring frames in the
+train clips. No step crosses from one clip into another.
+
+The ceiling applies the same rules to the real window of each task, to its
+decoded boxes and to its true boxes. Real decoded boxes can fail the rules too,
+so the ceiling goes beside every valid share.
+
+Latplan calls a plan optimal when it is valid and its length is the optimal
+length. We assume that the optimal length of a video task is the oracle blind
+plan length for the same setup and task. A valid plan that is not longer is
+optimal, and a task with no oracle plan has no optimal value. The oracle states
+are relation facts, not FOSAE latents. Thus nothing can decode them, and the
+valid value of an oracle plan is None.
+
+    venv/bin/python -m planner.plan_check check PLANS.json RUN_DIR EXPORT.npz
+    .venv-local/bin/python -m planner.plan_check table OUT_STEM \\
+        learned_rep1=A_checked.json random_seed0=B_checked.json oracle=C.json
+
+`check` needs TensorFlow 1.15 (`venv`), so it runs in a job
+(`runs/eval/plan_check.sbatch`). `table` needs numpy only. Python 3.6.
+"""
+
+import argparse
+import json
+import os
+
+import numpy as np
+
+from metrics.sources import clip_transitions, read_split, row_split
+from planner.plan_validity import motion_model, plan_validity
+
+RULES = ("teleport", "flicker", "malformed", "offcanvas")
+CANVAS = (300, 200)  # width, height, as in planner/plan_validity.py
+
+
+def motion_bound(gt_boxes, frame_ids, split):
+    """The motion model of the true steps between neighbouring train frames.
+
+    A zero row after each step keeps the steps apart, because
+    `motion_model` counts only the steps that have an object at both ends.
+    """
+    pre, suc = clip_transitions(frame_ids)
+    train = np.asarray(split)[pre] == "train"
+    pre, suc = pre[train], suc[train]
+    b = np.asarray(gt_boxes, dtype=np.float64)
+    steps = np.stack([b[pre], b[suc], np.zeros_like(b[pre])], axis=1)
+    return motion_model(steps.reshape((-1,) + b.shape[1:]))
+
+
+def violations(boxes, model, canvas=CANVAS):
+    """The number of violations of each rule in a sequence of boxes."""
+    r = plan_validity(boxes, model, width=canvas[0], height=canvas[1])
+    scored = {"teleport": r["n_steps_scored"], "flicker": r["n_steps_scored"],
+              "malformed": r["n_cells_scored"], "offcanvas": r["n_cells_scored"]}
+    return dict((k, int(round((r[k + "_rate"] or 0.0) * scored[k])))
+                for k in RULES)
+
+
+def passes(boxes, model, canvas=CANVAS):
+    """True when the boxes break no rule."""
+    return not any(violations(boxes, model, canvas).values())
+
+
+def decoder_of_distinct(sequences, decode):
+    """A function from a state sequence to its boxes.
+
+    It decodes each distinct state once, in one call of `decode`.
+    """
+    states = np.unique(np.vstack(sequences).astype(np.int8), axis=0)
+    boxes = np.asarray(decode(states), dtype=np.float64)
+    row = dict((s.tobytes(), n) for n, s in enumerate(states))
+    return lambda seq: boxes[[row[s.tobytes()] for s in np.asarray(seq, np.int8)]]
+
+
+def real_ceiling(windows, gt_boxes, latents, boxes_of, model, canvas=CANVAS):
+    """For each rule, the share of real windows that pass, decoded and true.
+
+    `windows` holds `(rule, row_i, row_j)` triples.
+    """
+    out = {}
+    for rule, i, j in windows:
+        c = out.setdefault(rule, {"windows": 0, "decoded": 0, "truth": 0})
+        c["windows"] += 1
+        c["decoded"] += passes(boxes_of(latents[i:j + 1]), model, canvas)
+        c["truth"] += passes(gt_boxes[i:j + 1], model, canvas)
+    for c in out.values():
+        c["decoded"] /= float(c["windows"])
+        c["truth"] /= float(c["windows"])
+    return out
+
+
+def check(plans, traces, export, split_of_clip, decode, canvas=CANVAS):
+    """Add `valid` and `violations` to each record of `plans`, and the ceiling.
+
+    `decode` maps latents `(n, n_bits)` to boxes `(n, N, 4)`.
+    """
+    frame_ids = [str(f) for f in export["frame_ids"]]
+    gt = np.asarray(export["gt_boxes"], dtype=np.float64)
+    latents = np.asarray(export["latents"], dtype=np.int8)
+    model = motion_bound(gt, frame_ids, row_split(frame_ids, split_of_clip))
+    records = plans["records"]
+    found = dict((r["trace"], np.asarray(traces[r["trace"]]))
+                 for r in records if r["found"])
+    windows = sorted(set((r["rule"], r["row_i"], r["row_j"]) for r in records))
+    boxes_of = decoder_of_distinct(
+        list(found.values()) + [latents[i:j + 1] for _, i, j in windows], decode)
+    for r in records:
+        if r["found"]:
+            v = violations(boxes_of(found[r["trace"]]), model, canvas)
+            r.update(valid=not any(v.values()), violations=v)
+        else:
+            r.update(valid=False, violations=None)
+    return dict(plans, records=records, motion_model=model,
+                ceiling=real_ceiling(windows, gt, latents, boxes_of, model, canvas))
+
+
+def task_key(r):
+    return (r["setup"], r["rule"], r["clip"], r["i"], r["j"])
+
+
+def oracle_lengths(records):
+    """The blind plan length of each oracle task that has a plan."""
+    return dict((task_key(r), r["plan_length"]) for r in records
+                if r["planner"] == "blind" and r["found"])
+
+
+def optimal(record, lengths):
+    """Valid and no longer than the oracle plan. None without an oracle length."""
+    best = lengths.get(task_key(record))
+    if best is None or record.get("valid") is None:
+        return None
+    return bool(record["valid"] and record["plan_length"] <= best)
+
+
+def _share(values):
+    values = [v for v in values if v is not None]
+    return float(np.mean(values)) if values else None
+
+
+def summary(results_by_source):
+    """The found, valid and optimal shares by rule, setup, planner and source.
+
+    The source named `oracle` gives the optimal lengths.
+    """
+    oracle = results_by_source.get("oracle", {"records": []})["records"]
+    lengths = oracle_lengths(oracle)
+    groups = {}
+    for source, result in results_by_source.items():
+        for r in result["records"]:
+            key = (r["rule"], r["setup"], r["planner"], source)
+            groups.setdefault(key, []).append(r)
+    rows = []
+    for (rule, setup, planner, source), rs in sorted(groups.items()):
+        oracle_source = source == "oracle"
+        rows.append({
+            "rule": rule, "setup": setup, "planner": planner, "source": source,
+            "tasks": len(rs),
+            "found": _share([r["found"] for r in rs]),
+            "valid": None if oracle_source else _share([r.get("valid") for r in rs]),
+            "optimal": None if oracle_source else _share(
+                [optimal(r, lengths) for r in rs])})
+    return rows
+
+
+def _num(x):
+    return "n/a" if x is None else "%.2f" % x
+
+
+def table(results_by_source):
+    """The summary and the ceiling of each source as Markdown."""
+    out = ["| rule | setup | planner | source | tasks | found | valid | optimal |",
+           "|---|---|---|---|---|---|---|---|"]
+    for r in summary(results_by_source):
+        out.append("| %s | %s | %s | %s | %d | %s | %s | %s |" % (
+            r["rule"], r["setup"], r["planner"], r["source"], r["tasks"],
+            _num(r["found"]), _num(r["valid"]), _num(r["optimal"])))
+    out += ["", "Ceiling: the share of real windows that pass every rule.", "",
+            "| rule | source | windows | decoded boxes | true boxes |",
+            "|---|---|---|---|---|"]
+    for source, result in sorted(results_by_source.items()):
+        for rule, c in sorted(result.get("ceiling", {}).items()):
+            out.append("| %s | %s | %d | %s | %s |" % (
+                rule, source, c["windows"], _num(c["decoded"]), _num(c["truth"])))
+    return "\n".join(out) + "\n"
+
+
+def source_of(plans_path):
+    """The source of a `plans_<ds>_<source>[_seedN]_<clips>.json` file."""
+    return os.path.basename(plans_path).split("_")[2]
+
+
+def _write(stem, doc, md):
+    with open(stem + ".json", "w") as f:
+        json.dump(doc, f, indent=1)
+    with open(stem + ".md", "w") as f:
+        f.write(md)
+    print("wrote %s.json and %s.md" % (stem, stem))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="command")
+    c = sub.add_parser("check", help="decode and judge the plans of one source")
+    c.add_argument("plans")
+    c.add_argument("run_dir")
+    c.add_argument("export")
+    c.add_argument("--canvas", default="%dx%d" % CANVAS, help="WxH of the boxes")
+    t = sub.add_parser("table", help="the table of several checked sources")
+    t.add_argument("out_stem")
+    t.add_argument("sources", nargs="+", help="NAME=PATH, one source named oracle")
+    a = ap.parse_args(argv)
+    if a.command == "check":
+        if source_of(a.plans) == "oracle":
+            raise SystemExit("oracle states cannot be decoded: give the oracle "
+                             "plans to table as they are")
+        from model.latents.decode_any import decode_boxes, load_decoder
+        net = load_decoder(a.run_dir)
+        with open(a.plans) as f:
+            plans = json.load(f)
+        traces = np.load(a.plans[:-len(".json")] + "_traces.npz")
+        canvas = tuple(int(v) for v in a.canvas.lower().split("x"))
+        result = check(plans, traces, np.load(a.export), read_split(a.run_dir),
+                       lambda z: decode_boxes(net, z), canvas)
+        stem = a.plans[:-len(".json")] + "_checked"
+        _write(stem, result, table({source_of(a.plans): result}))
+    elif a.command == "table":
+        results = {}
+        for item in a.sources:
+            name, path = item.split("=", 1)
+            with open(path) as f:
+                results[name] = json.load(f)
+        ceilings = dict((n, r["ceiling"]) for n, r in results.items()
+                        if "ceiling" in r)
+        _write(a.out_stem, {"rows": summary(results), "ceiling": ceilings},
+               table(results))
+    else:
+        ap.error("give check or table")
+
+
+if __name__ == "__main__":
+    main()
