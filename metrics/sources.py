@@ -1,18 +1,11 @@
 """The state sources of the evaluation, and the split of each row.
 
-The design is sections 2.1 to 2.3 of
-`workbench/notes/plans/2026-10-30-evaluation-design.md`. The learned source is
-an export of a trained run. `random` is the main worst case (DECISIONS
-2026-11-01): each bit is 1 with chance 0.5. R1 draws each bit at its rate in
-the learned export. R2 shuffles the rows inside each clip, and the latents,
-the bindings and the decoded boxes move together. The oracle source is
-`planner/oracle_source.py`. A source can be saved as an export, for the
-commands that read an export file::
+The learned source is the export of a trained run. The random sources are
+worst cases made from it (see `SOURCES`). The oracle source is
+`planner/oracle_source.py`. The split of each row comes from
+`loaded_videos.json` of the training run. To save a source as an export::
 
     .venv-local/bin/python metrics/sources.py EXPORT.npz OUT.npz --source random --seed 0
-
-The split of each row comes from `loaded_videos.json` of the training run,
-because an export holds no split. numpy and the standard library, Python 3.6.
 """
 
 import argparse
@@ -22,8 +15,12 @@ import os
 
 import numpy as np
 
+# random: each bit is 1 with chance 0.5 (the main worst case).
+# R1: each bit is 1 with its rate in the learned export.
+# R2: the learned rows, shuffled inside each clip.
 SOURCES = ("learned", "random", "R1", "R2")
 SEEDS = (0, 1, 2, 3, 4)
+# R2 moves these arrays together with their row.
 MOVE_WITH_ROW = ("latents", "decoded_boxes", "bindings", "binding_confidence")
 
 
@@ -38,11 +35,9 @@ def frame_of(frame_id):
 
 
 def read_split(run_dir):
-    """`{clip: "train" | "val" | "test"}` from the manifest of a training run.
+    """`{clip: "train" | "val" | "test"}` from `loaded_videos.json` of a run.
 
-    The val and test clips come from `split_info`. Every other clip of
-    `video_ids` is a train clip. A train count that differs from
-    `split_info.clips.train` stops the reader.
+    A clip that is not val or test is train. A wrong train count stops the reader.
     """
     with open(os.path.join(run_dir, "loaded_videos.json")) as f:
         doc = json.load(f)
@@ -67,7 +62,7 @@ def row_split(frame_ids, split_of_clip):
 def clip_transitions(frame_ids):
     """`(pre, suc)`: the row pairs of one clip whose frame numbers differ by 1.
 
-    This is the strict rule of the training (`STRICT_ADJACENCY=1`).
+    This is the rule of the training with `STRICT_ADJACENCY=1`.
     """
     pre, suc = [], []
     for i in range(len(frame_ids) - 1):
@@ -105,12 +100,9 @@ def shuffle_within_clips(frame_ids, seed):
 
 
 def load_source(export_path, source="learned", seed=0):
-    """The arrays of one source, made from a learned export.
-
-    The keys are the keys of the export, plus `source` and `seed`. `random`
-    and R1 have no `decoded_boxes`, because no frame made their latents. The evaluations decode
-    them with `model/latents/decode_any.py`.
-    """
+    """The arrays of one source, made from a learned export, plus `source`
+    and `seed`. `random` and R1 have no `decoded_boxes`: decode them with
+    `model/latents/decode_any.py`."""
     if source not in SOURCES:
         raise ValueError("source %r is not one of %r" % (source, SOURCES))
     d = np.load(export_path)
