@@ -1,45 +1,15 @@
 #!/usr/bin/env python3
-"""Which latent exports carry information, and which collapsed.
+"""Find the latent exports that collapsed to one code.
 
-**The failure this measures.** An export whose encoder emits one code for every
-frame is dead. There is no state for a planner to search, so every downstream
-metric scores it badly, and it scores badly for a reason that has nothing to do
-with the property under test. A dead export read as a result says "this latent
-shape plans poorly" when the truth is "this training run produced nothing".
-
-**Measured on 2026-09-05, and the reason this module exists.** Four exports
-under `eval/exports/` hold exactly one distinct latent with every bit zero:
-`H14-U20_A2_P10-150010`, `H14-U40_A2_P20-150010`, and the 8,610-frame
-`U20_A2_P10` and `U40_A2_P20` runs over the 88 screened clips. Four separate
-pieces of work each rediscovered them by hand. The collapse does not track the
-latent width: 200 bits is dead at `U20 P10` and alive at `U40 P5`, which holds
-1,856 distinct codes over the same frames.
-
-**The training signature, measured the same day.** Over the 14-cell shape grid,
-five different shapes converged to a validation loss of 0.5245 plus or minus
-0.0005 after 3,000 epochs, and every shape at that value exports zero bits set.
-The shapes that encode anything sit between 0.198 and 0.425. Identical loss to
-three decimal places across five architectures is one degenerate optimum: emit
-the constant latent and let the decoder predict the mean.
-
-That gives the `val_loss < 0.5` gate in `SPEC.md` C17 a different meaning from
-the one it was given. It is not a quality threshold. It separates models that
-encode something from models that collapsed, which is a stronger statement and
-a cheaper test than running a planner to find out.
-
-**The plateau value is measured here, never hard-coded.** 0.5245 is what this
-dataset and this decoder produced. A different dataset has a different constant
-solution, and writing this one into the source would silently mislabel it.
+An export is dead when it holds one distinct latent or none. A dead export
+holds no state for a planner, so its scores say nothing about the model.
+The module also flags runs whose validation losses sit on one shared plateau.
 
     python3 metrics/liveness.py --exports eval/exports
     python3 metrics/liveness.py --exports eval/exports --strict
-    python3 metrics/liveness.py --exports eval/exports \\
-        --train-csv eval/exports/G4_train.csv
+    python3 metrics/liveness.py --exports eval/exports --train-csv G4_train.csv
 
-`--strict` exits non-zero when anything is dead, so a scoring step can refuse
-to report a grid that is mostly collapse.
-
-Standard library plus numpy. Python 3.6 clean, because the cluster runs 3.6.1.
+`--strict` exits non-zero when an export is dead. numpy, Python 3.6.
 """
 
 import argparse
@@ -54,13 +24,10 @@ except ImportError:
     np = None
 
 
-# How close two validation losses must be to count as the same plateau. The
-# five collapsed shapes agreed to within 0.0009 of each other, and the nearest
-# live shape sat 0.10 away, so anything in this range separates them cleanly.
+# Two validation losses closer than this sit on the same plateau.
 PLATEAU_TOLERANCE = 0.002
 
-# A plateau needs at least this many runs. One value cannot agree with itself,
-# and calling a single run a plateau would flag every ordinary result.
+# A plateau needs at least this many runs.
 PLATEAU_MIN_RUNS = 2
 
 
@@ -77,9 +44,7 @@ def distinct_latents(latents):
 def export_facts(path):
     """`{frames, bits, distinct, ones, dead}` for one export.
 
-    Never raises. A survey over a directory has to survive one bad file,
-    because the alternative is that a single truncated npz hides the state of
-    every other export.
+    Never raises: a bad file gets an `error` key, so a survey continues.
     """
     out = {"path": path, "name": os.path.basename(path), "frames": None,
            "bits": None, "distinct": None, "ones": None, "dead": False}
@@ -87,8 +52,7 @@ def export_facts(path):
         out["error"] = "numpy is not available"
         return out
     try:
-        # No allow_pickle. These arrays are plain, so the pickle path buys
-        # nothing and refusing it keeps a hostile npz from executing.
+        # No allow_pickle: the arrays are plain, and pickle can run code.
         data = np.load(path)
         if "latents" not in data.files:
             out["error"] = "no latents array"
@@ -110,11 +74,7 @@ def export_facts(path):
 
 
 def survey(directory, pattern="*.npz"):
-    """Every export under `directory`, dead ones first.
-
-    Dead first because they are the finding. Sorting by name would bury them,
-    and this survey exists precisely so that nobody has to go looking.
-    """
+    """Every export under `directory`, dead ones first, then by name."""
     paths = sorted(glob.glob(os.path.join(directory, pattern)))
     rows = [export_facts(p) for p in paths]
     rows.sort(key=lambda r: (not r["dead"], r["name"]))
@@ -141,27 +101,15 @@ def plateau_shapes(rows, tolerance=PLATEAU_TOLERANCE,
                    min_runs=PLATEAU_MIN_RUNS):
     """The `(u, p)` shapes in the largest cluster of near-identical losses.
 
-    The plateau is found in the data rather than compared against a constant,
-    because a real optimum depends on the architecture and a constant-output
-    solution does not.
-
-    **This is a candidate, not a verdict, and the caller has to read the value
-    it sits at.** The function knows nothing about which end of the loss range
-    is degenerate, so a set of genuinely good shapes that happen to converge
-    tightly is reported the same way: three runs at 0.198 and two at 0.5245
-    return the three. `main` prints the value beside the shapes and says to
-    check them against the dead list, which is the check that settles it.
-
-    Equal-sized clusters are broken toward the higher loss, since that is where
-    the constant-latent solution sits.
+    A tie goes to the cluster with the higher loss. The result is a candidate:
+    compare it with the dead exports before you call it a collapse.
     """
     values = sorted(rows, key=lambda r: r["best_val"])
     best = []
     for i, anchor in enumerate(values):
         group = [r for r in values[i:]
                  if r["best_val"] - anchor["best_val"] <= tolerance]
-        # `>=`, scanning upward, so an equal-sized cluster at a higher loss
-        # wins. `min_runs` discards the singletons this admits.
+        # `>=` while the loss grows, so a tie goes to the higher loss.
         if len(group) >= len(best):
             best = group
     if len(best) < min_runs:
@@ -204,8 +152,7 @@ def render_svg(rows, limit=24):
     step = max(1, (width - 2 * pad) // len(shown))
     for i, row in enumerate(shown):
         value = row["distinct"] or 0
-        # Square root, so a 3000-code export does not flatten every other bar
-        # into the axis. The number is printed, so the scale only has to rank.
+        # Square root, so that the small bars stay visible.
         bar = int(170 * (float(value) / top) ** 0.5)
         x = pad + i * step
         fill = "#c05621" if row["dead"] else "#2b6cb0"
