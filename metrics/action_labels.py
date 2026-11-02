@@ -1,14 +1,9 @@
 """The action label of each export row, for successor prediction.
 
-Section 5.1 of `workbench/notes/plans/2026-10-30-evaluation-design.md` needs
-one action label for each transition, from the dataset and not from the
-latents. Something-Else gives the template of each clip. HA-ViD gives the
-primitive task of each clip, or the atomic actions as an option. KIT gives
-the action of the hand of each clip at each frame. VidVRD has no labels. A
-row with no label holds the empty string. The default folders sit under the
-repository root, so the commands work from any folder.
-
-numpy and the standard library, Python 3.6.
+The labels come from the dataset, never from the latents. Something-Else
+gives the template of each clip. HA-ViD gives the primitive task of each
+clip, or its atomic actions. KIT gives the action of the hand at each frame.
+VidVRD has no labels. A row with no label holds the empty string.
 """
 
 import json
@@ -49,16 +44,32 @@ def se_labels(frame_ids, templates):
     return np.array([templates.get(clip_of(f), "") for f in frame_ids])
 
 
+def _start_table(segments):
+    """`{start frame: label}`, the first segment wins."""
+    table = {}
+    for start, _end, label in segments:
+        table.setdefault(start, label)
+    return table
+
+
+def _frame_table(segments):
+    """`{frame: label}` of the first segment that holds each frame."""
+    table = {}
+    for start, end, label in reversed(segments):
+        for t in range(start, end + 1):
+            table[t] = label
+    return table
+
+
 def havid_labels(frame_ids, temporal_root=HAVID_TEMPORAL, level="pt"):
     """The HA-ViD label of each row.
 
-    `level="pt"` gives the primitive task code of the clip. `level="aa"`
-    gives the atomic action that holds the frame. Frame t of the clip is
-    frame start + t of the video.
+    "pt" gives the primitive task of the clip, "aa" the atomic action at the
+    frame. Frame t of the clip is frame start + t of the video.
     """
     if level not in ("pt", "aa"):
         raise ValueError("level %r is not pt or aa" % level)
-    cache = {}
+    tables = {}
     out = []
     for fid in frame_ids:
         m = HAVID_CLIP.match(clip_of(fid))
@@ -68,18 +79,16 @@ def havid_labels(frame_ids, temporal_root=HAVID_TEMPORAL, level="pt"):
         start = int(m.group("start"))
         view, stem = HAVID_VIEW[video[-2:]], video[:-2]
         key = (stem, view, hand)
-        if key not in cache:
+        if key not in tables:
             folder = "view%d_%s_%s" % (view, hand, level)
             name = "%s_view%d_%s_%s_temporal.txt" % (stem, view, hand, level)
             with open(os.path.join(temporal_root, folder,
                                    "temporal_timestamps", name)) as f:
-                cache[key] = read_segments(f.read())
-        if level == "pt":
-            codes = [c for s, _e, c in cache[key] if s == start]
-        else:
-            t = start + frame_of(fid)
-            codes = [c for s, e, c in cache[key] if s <= t <= e]
-        out.append(codes[0] if codes else "")
+                segments = read_segments(f.read())
+            tables[key] = (_start_table(segments) if level == "pt"
+                           else _frame_table(segments))
+        t = start if level == "pt" else start + frame_of(fid)
+        out.append(tables[key].get(t, ""))
     return np.array(out)
 
 
@@ -89,7 +98,7 @@ def kit_labels(frame_ids, labels_root=KIT_LABELS):
     Frame t of the clip is frame start + t of the take. A frame that the
     label file leaves unlabelled holds "".
     """
-    cache = {}
+    tables = {}
     out = []
     for fid in frame_ids:
         m = KIT_CLIP.match(clip_of(fid))
@@ -97,18 +106,24 @@ def kit_labels(frame_ids, labels_root=KIT_LABELS):
             raise ValueError("not a KIT role clip: %r" % clip_of(fid))
         base = os.path.join("subject_%d" % int(m.group("subject")),
                             m.group("task"), "take_%d" % int(m.group("take")))
-        if base not in cache:
+        if base not in tables:
             with open(os.path.join(labels_root, base + ".json")) as f:
-                cache[base] = read_actions(json.load(f))
+                actions = read_actions(json.load(f))
+            tables[base] = dict((h, _frame_table(segments))
+                                for h, segments in actions.items())
         hand = "left_hand" if m.group("hand") == "lh" else "right_hand"
         t = int(m.group("start")) + frame_of(fid)
-        acts = [a for s, e, a in cache[base].get(hand, []) if s <= t <= e]
-        out.append(acts[0] if acts and acts[0] is not None else "")
+        action = tables[base].get(hand, {}).get(t)
+        out.append("" if action is None else action)
     return np.array(out)
 
 
 def labels_for(dataset, frame_ids, level="pt"):
-    """The label of each row for one dataset. VidVRD gives None."""
+    """The label of each row for one dataset. VidVRD gives None.
+
+    `level` is for HA-ViD only: "pt" is the primitive task, "aa" the atomic
+    action.
+    """
     if dataset == "se":
         return se_labels(frame_ids, se_templates())
     if dataset == "havid":
