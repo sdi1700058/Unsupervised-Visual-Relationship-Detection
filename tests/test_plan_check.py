@@ -1,5 +1,7 @@
 """Tests of planner/plan_check.py with a fake decoder."""
 
+import json
+import os
 import unittest
 
 import numpy as np
@@ -119,6 +121,20 @@ class TableTests(unittest.TestCase):
     def test_the_table_is_markdown(self):
         self.assertIn("| r | s | blind | learned_rep1 | 4 |",
                       pc.table(self.results))
+
+
+class TestMerge(unittest.TestCase):
+    def test_merge_joins_the_records_and_keeps_one_ceiling(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for k in range(2):
+                paths.append(os.path.join(d, "%d.json" % k))
+                with open(paths[-1], "w") as f:
+                    json.dump({"records": [{"k": k}], "ceiling": {"S1": k}}, f)
+            got = pc.merge(paths)
+        self.assertEqual(got["records"], [{"k": 0}, {"k": 1}])
+        self.assertEqual(got["ceiling"], {"S1": 0})
 
 
 if __name__ == "__main__":

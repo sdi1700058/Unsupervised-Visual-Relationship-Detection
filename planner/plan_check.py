@@ -22,7 +22,7 @@ valid value of an oracle plan is None.
 
     venv/bin/python -m planner.plan_check check PLANS.json RUN_DIR EXPORT.npz
     .venv-local/bin/python -m planner.plan_check table OUT_STEM \\
-        learned_rep1=A_checked.json random_seed0=B_checked.json oracle=C.json
+        learned_rep1=A_checked.json,B_checked.json random_seed0=C_checked.json oracle=D.json
 
 `check` needs TensorFlow 1.15 (`venv`), so it runs in a job
 (`runs/eval/plan_check.sbatch`). `table` needs numpy only. Python 3.6.
@@ -197,6 +197,19 @@ def source_of(plans_path):
     return os.path.basename(plans_path).split("_")[2]
 
 
+def merge(paths):
+    """One result from the plan files of one source, one file for each setup
+    and planner. The ceiling depends on the tasks only, so the first is kept."""
+    out = {"records": []}
+    for path in paths:
+        with open(path) as f:
+            doc = json.load(f)
+        out["records"] += doc["records"]
+        if "ceiling" in doc and "ceiling" not in out:
+            out["ceiling"] = doc["ceiling"]
+    return out
+
+
 def _write(stem, doc, md):
     with open(stem + ".json", "w") as f:
         json.dump(doc, f, indent=1)
@@ -215,7 +228,8 @@ def main(argv=None):
     c.add_argument("--canvas", default="%dx%d" % CANVAS, help="WxH of the boxes")
     t = sub.add_parser("table", help="the table of several checked sources")
     t.add_argument("out_stem")
-    t.add_argument("sources", nargs="+", help="NAME=PATH, one source named oracle")
+    t.add_argument("sources", nargs="+",
+                   help="NAME=PATH[,PATH...], one source named oracle")
     a = ap.parse_args(argv)
     if a.command == "check":
         if source_of(a.plans) == "oracle":
@@ -234,9 +248,8 @@ def main(argv=None):
     elif a.command == "table":
         results = {}
         for item in a.sources:
-            name, path = item.split("=", 1)
-            with open(path) as f:
-                results[name] = json.load(f)
+            name, paths = item.split("=", 1)
+            results[name] = merge(paths.split(","))
         ceilings = dict((n, r["ceiling"]) for n, r in results.items()
                         if "ceiling" in r)
         _write(a.out_stem, {"rows": summary(results), "ceiling": ceilings},
