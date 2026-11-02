@@ -1,10 +1,9 @@
 """The scores of the triplet evaluation that need no names (choice c).
 
-Section 3.4 of `workbench/notes/plans/2026-10-30-evaluation-design.md`. A row
-is one frame and one ordered pair of two different slots. `C[i, p]` is True
-when predicate p is on in row i, and `L[i, v]` when true name v holds there.
-`X[i, p]` is the relation count of predicate p in row i. Rows with no true
-name are left out, as in Marcheggiani and Titov 2016.
+A row is one frame and one ordered pair of two different slots.
+`clusters[i, p]` is True when predicate p is on in row i, and `labels[i, v]`
+when true name v holds there. `counts[i, p]` is the relation count. Rows with
+no true name are left out, as in Marcheggiani and Titov 2016.
 
 numpy, scikit-learn 0.24.2 and the standard library, Python 3.6.
 """
@@ -15,22 +14,20 @@ from metrics.relation_match import coverage_weighted_score, \
     mean_matched_similarity
 
 
-def _kept(C, L):
-    C, L = np.asarray(C, dtype=bool), np.asarray(L, dtype=bool)
-    keep = L.any(axis=1)
-    return C[keep], L[keep]
+def _kept(clusters, labels):
+    """The rows with at least one true name."""
+    clusters = np.asarray(clusters, dtype=bool)
+    labels = np.asarray(labels, dtype=bool)
+    keep = labels.any(axis=1)
+    return clusters[keep], labels[keep]
 
 
-def bcubed_extended(C, L, chunk=2000):
+def bcubed_extended(clusters, labels, chunk=2000):
     """Extended B-cubed precision, recall and F1 (Amigo et al. 2009).
 
-    For two rows e and e', the multiplicity precision is min(shared
-    clusters, shared names) divided by the shared clusters. The precision of
-    e is its mean over the rows e' that share a cluster with e, e itself
-    included. The recall uses the shared names in the same way. A row with
-    no cluster has no precision and counts in the recall only.
+    A row with no cluster has no precision and counts in the recall only.
     """
-    C, L = _kept(C, L)
+    C, L = _kept(clusters, labels)
     if not len(C):
         return {"precision": None, "recall": None, "f1": None, "rows": 0}
     keys = np.hstack([C, L]).astype(np.uint8)
@@ -59,18 +56,15 @@ def bcubed_extended(C, L, chunk=2000):
     return {"precision": p, "recall": r, "f1": f1, "rows": int(w.sum())}
 
 
-def vmeasure_ari(X, L):
+def vmeasure_ari(counts, labels):
     """V-measure and the adjusted Rand index (Simon et al. 2019, scikit-learn).
 
-    The rows are those with exactly one true name and at least one
-    predicate on. The cluster of a row is its predicate with the largest
-    count in `X`, and a tie goes to the lowest index. `strict_rows` counts
-    the rows with exactly one predicate on and one true name, the count of
-    section 3.4.
+    The rows have one true name and a predicate on. The cluster of a row is
+    its predicate with the largest count, and a tie goes to the lowest index.
     """
     from sklearn.metrics import adjusted_rand_score, v_measure_score
-    X = np.asarray(X, dtype=np.float64)
-    L = np.asarray(L, dtype=bool)
+    X = np.asarray(counts, dtype=np.float64)
+    L = np.asarray(labels, dtype=bool)
     one_name = L.sum(axis=1) == 1
     on = X > 0
     keep = one_name & on.any(axis=1)
@@ -84,15 +78,13 @@ def vmeasure_ari(X, L):
             "rows": int(keep.sum()), "strict_rows": strict}
 
 
-def cpr_pcpr(C, L):
-    """Clustering precision and penalised clustering precision.
+def cpr_pcpr(clusters, labels):
+    """Clustering precision CPr and penalised CPr (Hassanzadeh et al. 2009).
 
-    Hassanzadeh et al. 2009, section 3.2. CPr of a cluster is the share of
-    its ordered pairs of two different rows that share a true name. CPr is
-    the mean over the clusters with 2 or more rows. With k true names and k'
-    clusters, PCPr is CPr times k/k' when k < k', else CPr times k'/k.
+    With k true names and k' clusters, PCPr is CPr times
+    min(k, k') / max(k, k').
     """
-    C, L = _kept(C, L)
+    C, L = _kept(clusters, labels)
     vals = []
     for i in range(C.shape[1]):
         rows = L[C[:, i]]
@@ -131,20 +123,11 @@ def _scores(est, true):
 
 
 def frame_matching(docs, export, clips):
-    """The 15/09 matching of the supervisors on each frame, with the fixes.
+    """The relation matching of the supervisors (2026-09-15) on each frame.
 
-    A relation is a triple (p, subject track, object track). THESIS-MODEL
-    A.4 defines the set of these triples, not a list of active bits. The estimated
-    relations of frame t are the triples (p, track[a], track[b]) with a != b
-    and a count above 0. Both tracks have a box at t. The true relations are
-    the triples of `triplet_eval.relation_instances` at t, with subject !=
-    object. Each triple counts once.
-
-    The similarity compares the participants of two triples, their two
-    tracks, as `relation_match.similarity` does. Each triple gives one
-    entry, so two predicates on one ordered pair are two relations. The
-    flood turns on every predicate on every ordered pair of slot tracks with
-    a box at t. Each score is the mean over the frames with a true relation.
+    A relation is a triple (p, subject track, object track), counted once.
+    The flood turns on every predicate on every boxed pair. Each score is
+    the mean over the frames with a true relation.
     """
     from metrics.triplet_eval import _boxes_per_frame, relation_counts, \
         relation_instances, track_of_slot
@@ -170,8 +153,8 @@ def frame_matching(docs, export, clips):
             boxed = [a for a in sorted(track) if int(t) < len(boxes)
                      and track[a] in boxes[int(t)]]
             pairs = [(a, b) for a in boxed for b in boxed if a != b]
-            est = _once([(p, track[a], track[b]) for a, b in pairs
-                         for p in range(P) if counts[i, a, b, p] > 0])
+            est = _once([(int(p), track[a], track[b]) for a, b in pairs
+                         for p in np.nonzero(counts[i, a, b] > 0)[0]])
             flood = _once([(p, track[a], track[b]) for a, b in pairs
                            for p in range(P)])
             mean, cover = _scores(est, true)
