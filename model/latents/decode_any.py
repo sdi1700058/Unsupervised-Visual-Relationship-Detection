@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
 """Decode any latent with the trained decoder of a run.
 
-The standalone decoder of FirstOrderSAE uses the input placeholder of the
-autoencoder inside a train-phase switch (`model/model.py:1131-1159`). With the
-learning phase fixed to 0 before the model loads, the switch takes the test
-branch, and `decode(z)` runs on a latent alone. `model/model.py` does not
-change. On 2026-10-30 the decoder of repeat 1 gave the decoded boxes of the
-exports of 2026-10-11 on every row of SE, KIT and VidVRD. It gave them on 9352
-of 9354 rows of HA-ViD.
+The decoder sits inside a train-phase switch of `model/model.py`. With the
+learning phase fixed to 0 before the model loads, `decode(z)` runs on a
+latent alone. `--check` counts the export rows that the decoder reproduces.
 
     venv/bin/python model/latents/decode_any.py <run_dir> --check <export.npz>
     venv/bin/python model/latents/decode_any.py <run_dir> --latents z.npy --out boxes.npy
 
-The model needs TensorFlow 1.15 (`venv`), so the script runs in a job.
+The model needs TensorFlow 1.15 (`venv`), so run the script in a job.
 """
 
 import argparse
