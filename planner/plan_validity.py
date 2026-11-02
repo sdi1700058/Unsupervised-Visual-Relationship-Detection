@@ -1,55 +1,12 @@
 #!/usr/bin/env python3
-"""M3 — is the plan physically admissible, judged without any ground truth?
+"""Plan validity without ground truth: could a decoded plan have happened?
 
-**The bottleneck this removes.** Every other metric in this project needs
-densely annotated in-between frames. `mse_ratio` compares the plan against the
-real frames; the quantisation floor needs the real boxes; M1 needs human
-relation labels. That requirement is what restricts the whole thesis to 88
-screened VidVRD clips out of 800, and it is why VideoNet — 37 domains of
-rule-governed skill video, and no bounding boxes at all — cannot currently be
-used.
-
-M3 asks a different question. Not *"does the plan match the real frames"* but
-*"could this sequence have happened at all"*. Four ways a decoded plan betrays
-itself, none of which need a reference:
-
-===================  ======================================================
-`teleport_rate`      an object moves further in one step than anything
-                     observed in the training transitions
-`flicker_rate`       an object appears or vanishes mid-plan, which no real
-                     object does within a short window
-`malformed_rate`     `x2 < x1` or `y2 < y1`: not a box
-`offcanvas_rate`     the box leaves the frame it was rasterised onto
-===================  ======================================================
-
-`validity` is the fraction of object-steps that trip none of them.
-
-**The thresholds are measured, never chosen.** `motion_model` reads the
-displacement distribution off the export's own consecutive real frames and
-takes a high percentile. A constant would only encode a guess about how fast
-dogs run.
-
-The control that decides whether this is worth reporting
---------------------------------------------------------
-
-A validity score means nothing on its own — a metric that calls everything
-admissible is useless. `discrimination` scores a real trajectory against a
-**scrambled** one drawn from the same frames. The separation between them is
-the measure's resolving power, and it belongs beside every validity number.
-
-If a scrambled trajectory scores as well as a real one, M3 is not measuring
-anything on that data and should be reported as silent, not as a pass.
-
-What a low score does and does not mean
----------------------------------------
-
-A low validity is a claim about the **decoded plan**, so it can come from the
-planner, from the latent, or from the decoder. It does not by itself say the
-representation is bad. Its value is that it is available where nothing else
-is, and that a plan failing it is definitely wrong regardless of what the real
-frames held.
-
-numpy and the standard library only, so it runs on Sherlock's Python 3.6.
+Four rules flag an object-step. `teleport`: a step longer than the training
+steps allow. `flicker`: an object appears or vanishes. `malformed`: x2 < x1
+or y2 < y1. `offcanvas`: the box leaves the canvas. `validity` is the share
+of object-steps that break no rule (the "valid" of Latplan found/valid/optimal).
+`motion_model` measures the step bound from real frames. `discrimination`
+scores a scrambled trajectory as the control.
 
     python3 planner/plan_validity.py eval/exports/oracle-150010.npz
     python3 planner/plan_validity.py eval/exports/*.npz --out-dir eval/validity
@@ -64,17 +21,19 @@ import numpy as np
 
 
 def _present(boxes):
-    """All-zero is the absence sentinel throughout this codebase (V30)."""
+    """True where a slot holds a box. An all-zero box means absent."""
     return np.abs(boxes).sum(axis=-1) > 0
 
 
-def motion_model(boxes, percentile=95.0):
-    """Learn what a plausible one-step displacement looks like, from data.
+def _rate(mask, total):
+    """The share of `mask` in `total`, or None when nothing was scored."""
+    return float(mask.sum()) / total if total else None
 
-    Only steps where the object is present in **both** frames count. A
-    present-to-absent step is not a displacement, and letting it in would
-    inflate the bound until nothing could ever be called a teleport — the same
-    absence bug that has now been found eight times in this codebase.
+
+def motion_model(boxes, percentile=95.0):
+    """The step bound from real frames: a percentile of the centre steps.
+
+    Only steps where the object is present in both frames count.
     """
     b = np.asarray(boxes, dtype=np.float64)
     if b.ndim == 2:
@@ -99,8 +58,7 @@ def motion_model(boxes, percentile=95.0):
 
     moving = disp[disp > 1e-6]
     return {
-        # A window where nothing moved gives no bound at all. None, not zero:
-        # zero would call every subsequent step a teleport (V29).
+        # No movement gives no bound (None). Zero would flag every step.
         "max_step": float(np.percentile(moving, percentile)) if len(moving) else None,
         "max_area_ratio": float(np.percentile(ratio, percentile)) if len(ratio) else None,
         "n_steps": int(both.sum()),
@@ -109,32 +67,10 @@ def motion_model(boxes, percentile=95.0):
 
 
 def plan_validity(trace_boxes, model, width=None, height=None, slack=1.0):
-    """Fraction of object-steps in a decoded plan that betray nothing.
+    """The share of object-steps in a decoded plan that break no rule.
 
-    Takes **no ground truth**, by design and by test.
-
-    `slack` multiplies the learned displacement bound.
-
-    The default was 99th percentile with slack 1.5 until 2026-08-30. That is
-    too loose, and the cost was measured rather than argued: on 13
-    Something-Else clips it left the measure SILENT on 8 of them, because
-    hand-object manipulation has a heavy-tailed step distribution -- median
-    step 2.50 px against a 99th-percentile bound of 16.23, a ratio of 6.5,
-    where VidVRD sits at 3.6. A scrambled trajectory has that much room to
-    hide under the bound.
-
-    95th percentile with slack 1.0 was chosen by sweeping both datasets, and
-    the thing that stops it going tighter is that a REAL trajectory must keep
-    scoring high validity:
-
-        pct  slack   VidVRD real / sep      Something-Else real / sep
-        99   1.5     1.000 / 0.147          1.000 / 0.000
-        95   1.0     1.000 / 0.269          1.000 / 0.083   <- default
-        90   1.0     0.990 / 0.288          1.000 / 0.095
-        75   1.0     0.922 / 0.378 FLAGGED  0.974 / 0.154
-
-    Separation alone would drive the threshold to zero, so it is not the
-    criterion. `TestBoundCalibration` pins both sides.
+    It takes no ground truth. `slack` multiplies the learned step bound.
+    `TestBoundCalibration` holds the default bound (95th percentile, slack 1).
     """
     b = np.asarray(trace_boxes, dtype=np.float64)
     if b.ndim == 2:
@@ -143,69 +79,35 @@ def plan_validity(trace_boxes, model, width=None, height=None, slack=1.0):
 
     present = _present(b)
     malformed = ((b[..., 2] < b[..., 0]) | (b[..., 3] < b[..., 1])) & present
-
     if width is not None and height is not None:
         off = present & ((b[..., 0] < -1.0) | (b[..., 1] < -1.0)
                          | (b[..., 2] > width + 1.0) | (b[..., 3] > height + 1.0))
     else:
         off = np.zeros_like(present)
+    bad_cell = malformed | off
+    n_cells = int(present.sum())
 
     if n_frames < 2:
-        teleport = np.zeros((0, n_objs), dtype=bool)
-        flicker = np.zeros((0, n_objs), dtype=bool)
+        # One frame has no steps. Score the boxes only.
+        teleport = flicker = scoreable = np.zeros((0, n_objs), dtype=bool)
+        validity = _rate(~bad_cell & present, n_cells)
     else:
         centres = np.stack([(b[..., 0] + b[..., 2]) / 2.0,
                             (b[..., 1] + b[..., 3]) / 2.0], axis=-1)
         disp = np.sqrt(((centres[1:] - centres[:-1]) ** 2).sum(axis=-1))
         both = present[:-1] & present[1:]
-
         bound = model.get("max_step")
         if bound is None:
             teleport = np.zeros_like(both)
         else:
             teleport = both & (disp > bound * slack)
-
-        # An object that is in one frame and gone from the next, or the
-        # reverse, inside a short plan. Real objects do leave scenes, so this
-        # is evidence rather than proof -- which is why it is reported as its
-        # own rate and not folded silently into the total.
         flicker = present[:-1] != present[1:]
-
-    bad_step = teleport | flicker
-    bad_cell = malformed | off
-
-    # **Only steps and cells that hold an object are scored.** The bake pads
-    # every frame out to `--max-objects` with all-zero slots, and an absent
-    # slot cannot teleport, cannot flicker, is never malformed and is never
-    # off-canvas -- so it passed every check and was counted as an admissible
-    # step. Three slots holding one object gave `validity >= 0.667` before the
-    # planner did anything.
-    #
-    # The scrambled control received the same lift, so `discrimination` was
-    # never wrong. What was wrong is `validity` read on its own, which is what
-    # the 0.95 ADMISSIBLE threshold in `verdict` compares against.
-    #
-    # A step counts when the object is present at EITHER end: appearing and
-    # disappearing are things worth judging. A slot absent at both ends is
-    # padding and is not a step at all.
-    if n_frames >= 2:
+        # A step counts when the object is present at either end.
+        # Padding slots (absent at both ends) never count.
         scoreable = present[:-1] | present[1:]
-    else:
-        scoreable = np.zeros((0, n_objs), dtype=bool)
+        step_ok = ~(teleport | flicker | bad_cell[:-1] | bad_cell[1:])
+        validity = _rate(step_ok & scoreable, int(scoreable.sum()))
     n_steps = int(scoreable.sum())
-    n_cells = int(present.sum())
-
-    if n_frames >= 2:
-        step_ok = ~(bad_step | bad_cell[:-1] | bad_cell[1:])
-        validity = (float(step_ok[scoreable].sum()) / n_steps
-                    if n_steps else None)
-    else:
-        validity = (float((~bad_cell)[present].sum()) / n_cells
-                    if n_cells else None)
-
-    def _rate(mask, total):
-        """None rather than 0.0 when nothing was scored (house rule, V30)."""
-        return float(mask.sum()) / total if total else None
 
     return {
         "validity": validity,
@@ -222,18 +124,13 @@ def plan_validity(trace_boxes, model, width=None, height=None, slack=1.0):
 
 
 def discrimination(real_trace, scrambled_trace, model, **kw):
-    """Can the measure tell a real trajectory from a scrambled one?
+    """The validity of a real and of a scrambled trajectory, and their gap.
 
-    Reported beside every validity score. A measure that calls both admissible
-    is silent on that data, and silence must not be read as a pass.
+    A gap near zero means that the measure is silent on that data.
     """
     r = plan_validity(real_trace, model, **kw)
     s = plan_validity(scrambled_trace, model, **kw)
-    # Either side can be None now that padding slots are excluded: a trace
-    # with no object present anywhere has nothing to score. A separation of
-    # 0.0 would read as "the measure cannot tell them apart", which is a
-    # different and much stronger statement than "there was nothing to look
-    # at". Keep them apart.
+    # A trace with no object has no validity, so the gap is None, not 0.
     both = r["validity"] is not None and s["validity"] is not None
     return {
         "real": r["validity"],
@@ -244,7 +141,9 @@ def discrimination(real_trace, scrambled_trace, model, **kw):
 
 def score_export(path, test_frac=0.3, slack=1.0, width=None, height=None,
                  seed=0, percentile=95.0):
-    """Fit the motion model on the early frames, score the late ones."""
+    """Score one export for the command line. Fit the bound on the early rows
+    and score the last `test_frac` rows. `planner/plan_check.py` does not use this.
+    """
     d = np.load(path)
     key = "decoded_boxes" if "decoded_boxes" in d else "gt_boxes"
     if key not in d:
@@ -270,7 +169,7 @@ def score_export(path, test_frac=0.3, slack=1.0, width=None, height=None,
 
 
 def verdict(result):
-    """Decided in advance, and silence is reported as silence."""
+    """One sentence on one result. The thresholds are fixed in advance."""
     sep = result["discrimination"]["separation"]
     v = result["validity"]
     if result["bound_used"] is None:
@@ -371,10 +270,8 @@ def main(argv=None):
     if len(results) == 1:
         print(verdict(results[0][1]))
     else:
-        # A dataset verdict, not the first row's. Printing one clip's verdict
-        # over a table of twenty reads as a statement about all of them.
-        # A clip with nothing to score has no separation and no validity. It
-        # counts as silent and stays out of the medians.
+        # A verdict for the dataset. A clip with nothing to score is silent
+        # and stays out of the medians.
         scored = [(r["validity"], r["discrimination"]["separation"])
                   for _, r in results
                   if r["validity"] is not None
