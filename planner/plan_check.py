@@ -1,31 +1,20 @@
 #!/usr/bin/env python3
-"""Plan 4b: decode the states of each plan and judge it valid and optimal.
+"""Decode the states of each plan and judge it valid and optimal.
 
-The method is the method of Latplan (ama3-planner, `validate_transitions` and
-`check_states`). A plan is valid when it was found and every decoded state and
-every transition passes all four rules of `planner/plan_validity.py`. Valid is
-true or false for each plan, not a rate.
-
-The displacement bound comes from the true boxes of neighbouring frames in the
-train clips. No step crosses from one clip into another.
-
-The ceiling applies the same rules to the real window of each task, to its
-decoded boxes and to its true boxes. Real decoded boxes can fail the rules too,
-so the ceiling goes beside every valid share.
-
-Latplan calls a plan optimal when it is valid and its length is the optimal
-length. We assume that the optimal length of a video task is the oracle blind
-plan length for the same setup and task. A valid plan that is not longer is
-optimal, and a task with no oracle plan has no optimal value. The oracle states
-are relation facts, not FOSAE latents. Thus nothing can decode them, and the
-valid value of an oracle plan is None.
+This is the "valid" and "optimal" of Latplan found/valid/optimal (ama3-planner).
+A plan is valid when it was found and every decoded state and transition passes
+the four rules of `planner/plan_validity.py`. The step bound comes from the true
+boxes of neighbouring train frames. The ceiling applies the same rules to the
+real window of each task. We assume that the optimal length is the oracle blind
+plan length of the same setup and task. A valid plan that is not longer is
+optimal. Oracle plans cannot be decoded, so their valid value is None.
 
     venv/bin/python -m planner.plan_check check PLANS.json RUN_DIR EXPORT.npz
     .venv-local/bin/python -m planner.plan_check table OUT_STEM \\
         learned_rep1=A_checked.json,B_checked.json random_seed0=C_checked.json oracle=D.json
 
 `check` needs TensorFlow 1.15 (`venv`), so it runs in a job
-(`runs/eval/plan_check.sbatch`). `table` needs numpy only. Python 3.6.
+(`runs/eval/plan_check.sbatch`). `table` needs numpy only.
 """
 
 import argparse

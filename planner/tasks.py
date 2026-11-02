@@ -1,13 +1,11 @@
-"""The planning tasks of plan validity: two frames of one test clip.
+"""The planning tasks: a start frame and a goal frame of one test clip.
 
-Spec section 4 and THESIS-MODEL section A'. A task is (clip, i, j) with
-i < j. The general rule takes j = i + k for each k in `KS`, where the two
-frames have different latents. The special rules take the pairs that the
-labels or the true relations give. Each rule and each k keeps at most
-`PER_RULE` tasks, drawn with a seed. S5 and S6 on HA-ViD and KIT need
-whole-take files that do not exist, so this module does not make them.
-
-numpy and the standard library, Python 3.6.
+A task is (clip, i, j) with i < j (spec section 4). The general rule takes
+j = i + k for each k in `KS`, where the two frames have different latents.
+The special rules take the pairs that the labels or the true relations give.
+Each rule and each k keeps at most `PER_RULE` tasks, drawn with a seed.
+S5 and S6 on HA-ViD and KIT need whole-take files that do not exist, so this
+module does not make them.
 """
 
 import numpy as np

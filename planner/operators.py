@@ -1,15 +1,12 @@
-"""The operators of plan validity, mined from the transitions of an export.
+"""The planning operators, mined from the transitions of an export.
 
-Spec section 4. Two operator types, each from all clips or from the train
-clips only:
+Two operator types, each from all clips or from the train clips only:
 
 - weakest precondition: one operator for each distinct effect. Its
   precondition holds only the bits that the effect changes, as
   `planner/pddl/planner.py` writes them.
 - AMA1 (Asai and Fukunaga 2018, the setup of the FOSAE paper): one operator
   for each distinct transition. Its precondition is the full previous state.
-
-numpy and the standard library, Python 3.6.
 """
 
 import numpy as np
@@ -48,11 +45,11 @@ def weakest_operators(pre, suc):
     width = pre.shape[1]
     out = []
     for row, n in zip(uniq, counts):
-        a = np.nonzero(row[:width])[0]
-        d = np.nonzero(row[width:])[0]
-        cond = dict([(int(b), 0) for b in a] + [(int(b), 1) for b in d])
-        out.append({"pre": cond, "add": [int(b) for b in a],
-                    "del": [int(b) for b in d], "count": int(n)})
+        added = np.nonzero(row[:width])[0]
+        deleted = np.nonzero(row[width:])[0]
+        cond = dict([(int(b), 0) for b in added] + [(int(b), 1) for b in deleted])
+        out.append({"pre": cond, "add": [int(b) for b in added],
+                    "del": [int(b) for b in deleted], "count": int(n)})
     return out
 
 

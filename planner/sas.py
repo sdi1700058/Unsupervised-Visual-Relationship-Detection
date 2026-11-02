@@ -1,12 +1,9 @@
 """The SAS file of a planning task, and one run of Fast Downward.
 
-Spec section 4. The SAS file replaces the PDDL translator, which is slow on
-hundreds of bits. A bit is one binary variable, with value 0 for "the bit
+The SAS file replaces the PDDL translator, which is slow on hundreds of bits. A bit is one binary variable, with value 0 for "the bit
 is 1" and value 1 for "the bit is 0", as the translator writes it. The goal
 holds every bit. The exit code of Fast Downward gives the reason of a
 failure (`driver/returncodes.py`).
-
-numpy and the standard library, Python 3.6.
 """
 
 import glob
@@ -123,12 +120,12 @@ def run_planner(task_file, planner, out_dir, time_limit="10m",
         with open(found_files[-1]) as f:
             for line in f:
                 line = line.strip()
-                m = re.match(r"\((?:op|act_)(\d+)\s*\)", line)
-                if m:
-                    plan.append(int(m.group(1)))
-                m = re.search(r"cost = (\d+)", line)
-                if m:
-                    cost = int(m.group(1))
+                op_match = re.match(r"\((?:op|act_)(\d+)\s*\)", line)
+                if op_match:
+                    plan.append(int(op_match.group(1)))
+                cost_match = re.search(r"cost = (\d+)", line)
+                if cost_match:
+                    cost = int(cost_match.group(1))
     search = re.findall(r"Search time: ([0-9.]+)s", proc.stdout)
     found = bool(found_files) and proc.returncode in (0, 1, 2, 3)
     reason = REASONS.get(proc.returncode, "error_%d" % proc.returncode)
