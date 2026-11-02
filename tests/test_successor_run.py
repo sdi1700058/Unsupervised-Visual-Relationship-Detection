@@ -37,7 +37,7 @@ class RunTests(unittest.TestCase):
         res = run.run("se", [(self.export, self.run_dir)], seeds=(0, 1),
                       labels=self.labels)
         kinds = sorted(set(r["source"] for r in res["rows"]))
-        self.assertEqual(kinds, ["R1", "R2", "hypercube", "learned"])
+        self.assertEqual(kinds, ["R1", "R2", "hypercube", "learned", "random"])
         learned = [r for r in res["rows"] if r["source"] == "learned"]
         self.assertEqual(len(learned), len(sp.UNITS) * len(sp.RULES))
         self.assertEqual(learned[0]["result"]["model"]["exact"]["micro"], 1.0)

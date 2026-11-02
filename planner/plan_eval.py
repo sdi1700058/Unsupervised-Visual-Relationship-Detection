@@ -9,7 +9,7 @@ The traces of the plans go to an npz file for plan 4b, which decodes them
 and checks their boxes::
 
     .venv-local/bin/python planner/plan_eval.py --dataset se --export E.npz \\
-        --run RUN_DIR --out DIR [--source learned|R1|R2|oracle] [--seed 0] \\
+        --run RUN_DIR --out DIR [--source learned|random|R1|R2|oracle] [--seed 0] \\
         [--oracle ORACLE.npz] [--setups ...] [--planners ...] \\
         [--time-limit 10m] [--memory-limit 8G] [--per-rule 20]
 
@@ -166,7 +166,7 @@ def main(argv=None):
     ap.add_argument("--truth", help="a truth folder instead of the default")
     ap.add_argument("--out", required=True)
     ap.add_argument("--source", default="learned",
-                    choices=("learned", "R1", "R2", "oracle"))
+                    choices=("learned", "random", "R1", "R2", "oracle"))
     ap.add_argument("--oracle", help="the oracle export, for --source oracle")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--setups", nargs="+", default=list(po.SETUPS))

@@ -59,6 +59,31 @@ class TestTransitions(unittest.TestCase):
 
 
 class TestRandomSources(unittest.TestCase):
+    def test_random_bits_are_one_with_chance_one_half(self):
+        r = src.uniform_bits((4000, 3), seed=0)
+        self.assertEqual(r.dtype, np.int8)
+        np.testing.assert_allclose(r.mean(axis=0), [0.5, 0.5, 0.5], atol=0.03)
+        self.assertTrue(np.array_equal(r, src.uniform_bits((4000, 3), seed=0)))
+        self.assertFalse(np.array_equal(r, src.uniform_bits((4000, 3), seed=1)))
+
+    def test_main_saves_the_random_source_as_an_export(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, out = os.path.join(d, "e.npz"), os.path.join(d, "r.npz")
+            _export(path, ["a/%06d" % i for i in range(8)])
+            src.main([path, out, "--source", "random", "--seed", "2"])
+            got = np.load(out)
+            self.assertTrue(np.array_equal(got["latents"], src.uniform_bits((8, 6), 2)))
+            self.assertEqual(int(got["P"]), 2)
+
+    def test_load_source_random_drops_decoded_boxes(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "e.npz")
+            _export(path, ["a/%06d" % i for i in range(8)])
+            out = src.load_source(path, "random", seed=3)
+            self.assertEqual(out["latents"].shape, (8, 6))
+            self.assertNotIn("decoded_boxes", out)
+            self.assertEqual(out["source"], "random")
+
     def test_r1_keeps_the_rate_of_each_bit(self):
         z = np.zeros((4000, 3), dtype=np.int8)
         z[:, 1] = 1

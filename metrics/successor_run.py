@@ -3,8 +3,8 @@
 
 Spec sections 5 and 5.1 of
 `workbench/notes/plans/2026-10-30-evaluation-design.md`. Each learned export
-comes with the run folder that holds its split. R1 and R2 come from the
-first export, over the seeds. The oracle export holds the rows of the first
+comes with the run folder that holds its split. The random source (the main
+worst case), R1 and R2 come from the first export, over the seeds. The oracle export holds the rows of the first
 export. A hypercube control and the no-change prediction come with every
 run::
 
@@ -26,6 +26,8 @@ from metrics.action_labels import labels_for
 from metrics.liveness import distinct_latents
 from metrics.sources import SEEDS, clip_of, frame_of, load_source, \
     read_split, row_split
+
+RANDOM_SOURCES = ("random", "R1", "R2")
 
 
 def _dead(latents):
@@ -95,9 +97,9 @@ def _range(rows, source, unit, rule, key):
 
 
 def _summary(rows, units, rules):
-    """`{source: {unit: {rule: {key: range}}}}` for learned, R1 and R2."""
+    """`{source: {unit: {rule: {key: range}}}}` for learned and the random sources."""
     out = {}
-    for source in ("learned", "R1", "R2"):
+    for source in ("learned",) + RANDOM_SOURCES:
         out[source] = {}
         for unit in units:
             out[source][unit] = {}
@@ -134,7 +136,7 @@ def run(dataset, pairs, oracle=None, units=sp.UNITS, rules=sp.RULES,
             raise ValueError("the oracle rows differ from the first export")
         rows += _rows("oracle", 1, o["latents"], frame_ids, labels, split,
                       units, rules, det)
-    for source in ("R1", "R2"):
+    for source in RANDOM_SOURCES:
         for seed in seeds:
             s = load_source(pairs[0][0], source, seed)
             rows += _rows(source, seed, s["latents"], frame_ids, labels,
