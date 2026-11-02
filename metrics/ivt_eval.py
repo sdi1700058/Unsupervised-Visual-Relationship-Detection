@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """ivtmetrics on the four rungs: the published package and an own numpy copy.
 
-A class is one triplet (subject category, predicate, object category), and
-each frame of a clip is one sample. `package_scores` calls
-`ivtmetrics.Recognition` 0.1.5 (CAMMA-public/ivtmetrics), and `own_scores`
-gives the same numbers in numpy. The two must agree to 1e-9. The predictors
-are those of `triplet_eval.py`, plus `fosae_any` and its baseline `presence`.
+A class is one triplet and a frame is one sample. `package_scores` calls
+`ivtmetrics.Recognition` 0.1.5 (CAMMA-public), and `own_scores` must agree
+with it to 1e-9. The predictors are those of `triplet_eval.py`, plus
+`fosae_any` and its baseline `presence`.
 
     .venv-local/bin/python metrics/ivt_eval.py --dataset se \\
         --out workbench/eval/triplet/<date>

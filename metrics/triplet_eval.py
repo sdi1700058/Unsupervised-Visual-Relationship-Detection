@@ -1034,14 +1034,8 @@ def _frame(ax, ylabel):
 
 
 def figures(out_dir, fig_dir):
-    """Draw the PNG figures of report part C.5 and return their paths.
-
-    1. mAP of each rung on its test clips, in ladder order, one mark for
-       each predictor.
-    2. AP of each test clip for frequency and the two probe routes, one
-       panel for each rung.
-    3. VRD beside the published ladder, on the 0 to 100 scale.
-    """
+    """Draw the PNG figures and return their paths: the test mAP of each
+    rung, the AP of each test clip, and VRD beside the published rows."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
