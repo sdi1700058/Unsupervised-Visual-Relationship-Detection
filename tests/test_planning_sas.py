@@ -71,6 +71,27 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(len(direct["plan"]), len(via["plan"]))
         self.assertEqual(direct["cost"], via["cost"])
 
+    def test_relative_paths_find_the_plan(self):
+        sub = os.path.join(self.tmp, "work")
+        os.makedirs(sub)
+        sas.write_sas(os.path.join(sub, "t.sas"), 3, OPS, np.zeros(3, np.int8),
+                      np.array([0, 1, 1], np.int8))
+        here = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            r = sas.run_planner(os.path.join("work", "t.sas"), "blind", "work",
+                                time_limit="60s", memory_limit="2G")
+        finally:
+            os.chdir(here)
+        self.assertTrue(r["found"])
+        self.assertEqual(len(r["plan"]), 3)
+
+    def test_a_crash_is_not_found(self):
+        r = sas.run_planner(os.path.join(self.tmp, "missing.sas"), "blind",
+                            self.tmp, time_limit="60s", memory_limit="2G")
+        self.assertFalse(r["found"])
+        self.assertNotEqual(r["reason"], "found")
+
     def test_an_unreachable_goal_gives_a_reason(self):
         path = os.path.join(self.tmp, "u.sas")
         sas.write_sas(path, 3, OPS[:1], np.zeros(3, np.int8),

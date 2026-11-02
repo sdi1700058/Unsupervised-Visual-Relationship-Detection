@@ -42,7 +42,9 @@ def plan_task(z, task, operators, planner, out_dir, time_limit, memory_limit,
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, "task.sas")
     sas.write_sas(path, z.shape[1], operators, zi, zj, block=block)
-    return sas.run_planner(path, planner, out_dir, time_limit, memory_limit)
+    result = sas.run_planner(path, planner, out_dir, time_limit, memory_limit)
+    os.remove(path)  # one SAS file can take 100 MB, and the plan is kept
+    return result
 
 
 def memorisation(trace, train_states, train_steps):
@@ -157,7 +159,7 @@ def table(result):
 
 def main(argv=None):
     from metrics.action_labels import labels_for
-    from metrics.triplet_eval import DATASETS
+    from metrics.triplet_eval import DATASETS, OFFICIAL_TRUTH
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--dataset", required=True,
                     choices=("se", "havid", "kit", "vidvrd"))
@@ -184,7 +186,7 @@ def main(argv=None):
         src = load_source(a.export, a.source, a.seed)
     frame_ids = [str(f) for f in src["frame_ids"]]
     split = row_split(frame_ids, read_split(a.run))
-    truth = a.truth or DATASETS[a.dataset][1]
+    truth = a.truth or OFFICIAL_TRUTH.get(a.dataset, DATASETS[a.dataset][1])
     docs = {}
     for clip in sorted(set(clip_of(f) for f in frame_ids)):
         with open(os.path.join(truth, clip + ".json")) as f:

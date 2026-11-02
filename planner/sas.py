@@ -94,6 +94,9 @@ def run_planner(task_file, planner, out_dir, time_limit="10m",
     if fd is None:
         raise RuntimeError("Fast Downward is not built, see planner/install_fd.sh")
     files = list(task_file) if isinstance(task_file, (list, tuple)) else [task_file]
+    # The planner runs inside out_dir, so every path must be absolute.
+    files = [os.path.abspath(f) for f in files]
+    out_dir = os.path.abspath(out_dir)
     plan_file = os.path.join(out_dir, "plan.txt")
     for old in glob.glob(plan_file + "*"):
         os.remove(old)
@@ -127,8 +130,11 @@ def run_planner(task_file, planner, out_dir, time_limit="10m",
                 if m:
                     cost = int(m.group(1))
     search = re.findall(r"Search time: ([0-9.]+)s", proc.stdout)
+    found = bool(found_files) and proc.returncode in (0, 1, 2, 3)
     reason = REASONS.get(proc.returncode, "error_%d" % proc.returncode)
-    return {"found": bool(found_files) and proc.returncode in (0, 1, 2, 3),
+    if reason == "found" and not found:
+        reason = "error_%d" % proc.returncode
+    return {"found": found,
             "reason": reason, "returncode": int(proc.returncode),
             "seconds": seconds,
             "search_seconds": float(search[-1]) if search else None,
