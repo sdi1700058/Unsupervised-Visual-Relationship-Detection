@@ -89,8 +89,7 @@ class CheckTests(unittest.TestCase):
 
 class BoundTests(unittest.TestCase):
     def test_the_bound_is_the_largest_train_step(self):
-        """Every step of a real train clip passes, as a Latplan validator
-        accepts every real transition."""
+        """Every true step of a train clip passes."""
         xs = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 18]
         frame_ids = ["a/%06d" % t for t in range(len(xs))]
         gt = np.array([[box(float(x))] for x in xs])

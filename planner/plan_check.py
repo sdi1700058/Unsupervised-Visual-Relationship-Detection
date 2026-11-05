@@ -33,9 +33,8 @@ CANVAS = (300, 200)  # width, height, as in planner/plan_validity.py
 def motion_bound(gt_boxes, frame_ids, split):
     """The motion model of the true steps between neighbouring train frames.
 
-    The bound is the largest train step, so that every real train step
-    passes, as a Latplan validator accepts every real transition. A zero row
-    after each step keeps the steps apart.
+    The bound is the largest train step, so that every true train step
+    passes. A zero row after each step keeps the steps apart.
     """
     pre, suc = clip_transitions(frame_ids)
     train = np.asarray(split)[pre] == "train"
