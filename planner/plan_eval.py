@@ -63,16 +63,19 @@ def real_changes(z, task):
 
 def run(dataset, latents, frame_ids, split, docs, labels, labels_aa, setups,
         planners, out_dir, time_limit, memory_limit, per_rule=tasks.PER_RULE,
-        seed=0, ks=tasks.KS, task_splits=("test",)):
+        seed=0, ks=tasks.KS, task_splits=("test",), rules=None):
     """Every task, setup and planner of one source. Returns the records.
 
-    The tasks come from the clips whose split is in `task_splits`.
+    The tasks come from the clips whose split is in `task_splits`. `rules`
+    keeps only the named rules.
     """
     z = np.asarray(latents).astype(np.int8)
     test_clips = sorted(set(clip_of(f) for f, s in zip(frame_ids, split)
                             if s in task_splits))
     by_rule = tasks.all_tasks(dataset, frame_ids, z, labels, labels_aa, docs,
                               test_clips, seed=seed, per_rule=per_rule, ks=ks)
+    if rules:
+        by_rule = dict((n, v) for n, v in by_rule.items() if n in rules)
     pre, suc = operators.transitions(z, frame_ids, split)
     train_states = set(s.tobytes() for s in np.vstack([pre, suc]))
     train_steps = set((a.tobytes(), b.tobytes()) for a, b in zip(pre, suc))
@@ -170,6 +173,7 @@ def main(argv=None):
     ap.add_argument("--time-limit", default="10m")
     ap.add_argument("--memory-limit", default="8G")
     ap.add_argument("--per-rule", type=int, default=tasks.PER_RULE)
+    ap.add_argument("--rules", nargs="+", help="only these rules of the tasks")
     ap.add_argument("--clips", default="test", choices=("test", "testval"),
                     help="the clips of the tasks: test, or test and val")
     a = ap.parse_args(argv)
@@ -192,7 +196,8 @@ def main(argv=None):
     result = run(a.dataset, src["latents"], frame_ids, split, docs, labels,
                  labels_aa, a.setups, a.planners, a.out, a.time_limit,
                  a.memory_limit, per_rule=a.per_rule, seed=a.seed,
-                 task_splits=("test",) if a.clips == "test" else ("test", "val"))
+                 task_splits=("test",) if a.clips == "test" else ("test", "val"),
+                 rules=a.rules)
     stem = os.path.join(a.out, "plans_%s_%s%s_%s" % (
         a.dataset, a.source, "" if a.source in ("learned", "oracle")
         else "_seed%d" % a.seed, a.clips))

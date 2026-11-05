@@ -52,6 +52,22 @@ class RunTests(unittest.TestCase):
         finally:
             shutil.rmtree(tmp)
 
+    def test_rules_keep_only_the_named_rules(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            f = ["a/%06d" % t for t in range(6)] + ["b/%06d" % t for t in range(6)]
+            z = np.array([[0, 0], [1, 0], [1, 1], [0, 1], [0, 0], [1, 0]] * 2,
+                         dtype=np.int8)
+            split = np.array(["train"] * 6 + ["test"] * 6)
+            docs = {"a": {}, "b": {}}
+            res = pe.run("vidvrd", z, f, split, docs, None, None,
+                         ("weakest_train",), ("blind",), tmp, "60s", "2G",
+                         per_rule=2, seed=0, ks=(2, 4), rules=("general_k2",))
+            self.assertEqual(set(r["rule"] for r in res["records"]), {"general_k2"})
+            self.assertEqual(list(res["tasks"]), ["general_k2"])
+        finally:
+            shutil.rmtree(tmp)
+
 
 if __name__ == "__main__":
     unittest.main()

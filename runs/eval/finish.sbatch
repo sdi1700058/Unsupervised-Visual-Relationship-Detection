@@ -4,6 +4,9 @@
 #
 #   sbatch --export=ALL,OUT=workbench/eval/pipeline/2026-11-01 runs/eval/finish.sbatch
 #
+# Optional: PLANS, the plans folder of each dataset (default plans), and
+# TABLES=0, which skips the triplet and ivt tables.
+#
 # For each dataset in OUT: planner/plan_check.py check on the plans of the
 # output and random sources, plan_check table with the oracle plans, and the
 # triplet and ivt tables. AMD Rome nodes, because the decoder output depends
@@ -21,6 +24,8 @@ set -o pipefail
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 [[ -f planner/plan_check.py ]] || { echo "FATAL: submit from the public root" >&2; exit 2; }
 [[ -d "${OUT:-}" ]] || { echo "FATAL: set OUT to the pipeline folder" >&2; exit 2; }
+PLANS="${PLANS:-plans}"  # the plans folder of each dataset
+TABLES="${TABLES:-1}"    # 0 skips the triplet and ivt tables
 export TMPDIR="${PWD}/.claude/tmp" PYTHONDONTWRITEBYTECODE=1 MPLCONFIGDIR="${PWD}/.claude/tmp/mpl"
 failed=0
 
@@ -33,7 +38,7 @@ for dir in "${OUT}"/*/; do
     for source in rep1 rep2 rep3 random; do
         if [[ "${source}" == random ]]; then run="${RUNS[0]}"; else run="${RUNS[$((${source#rep} - 1))]}"; fi
         checked=()
-        for plans in "${dir}plans/${source}"/*/plans_*_test.json; do
+        for plans in "${dir}${PLANS}/${source}"/*/plans_*_test.json; do
             [[ -f "${plans}" ]] || continue
             if venv/bin/python -m planner.plan_check check "${plans}" "${run}" \
                     "${run}/planner_export.npz" > /dev/null; then
@@ -44,10 +49,11 @@ for dir in "${OUT}"/*/; do
         done
         (( ${#checked[@]} )) && args+=("${source}=$(IFS=,; echo "${checked[*]}")")
     done
-    oracle=("${dir}plans/oracle"/*/plans_*_test.json)
+    oracle=("${dir}${PLANS}/oracle"/*/plans_*_test.json)
     [[ -f "${oracle[0]}" ]] && args+=("oracle=$(IFS=,; echo "${oracle[*]}")")
     (( ${#args[@]} )) && .venv-local/bin/python -m planner.plan_check table \
-        "${dir}plans/plan_table" "${args[@]}" || failed=$((failed + 1))
+        "${dir}${PLANS}/plan_table" "${args[@]}" || failed=$((failed + 1))
+    [[ "${TABLES}" == 1 ]] || continue
     for t in "${dir}triplet"/*/; do
         .venv-local/bin/python metrics/triplet_eval.py --out "${t}" --tables > "${t}tables.md" || failed=$((failed + 1))
         .venv-local/bin/python metrics/ivt_eval.py --out "${t}" --tables > "${t}ivt_tables.md" || failed=$((failed + 1))

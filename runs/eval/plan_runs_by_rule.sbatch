@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# The planning runs of one dataset, setup and planner, with one array task
+# for each source and rule. Use it for long planner limits, where one array
+# task of plan_runs.sbatch would take too long.
+#
+#   sbatch --array=0-34 --export=ALL,DS=se,OUT=workbench/eval/pipeline/2026-11-01,\
+#   PLANS=plans_10m,RULES="S1_action general_k2",TIME_LIMIT=10m,MEMORY_LIMIT=8G \
+#          runs/eval/plan_runs_by_rule.sbatch
+#
+# Sources: rep1, rep2, rep3, oracle, random (seed 0). Task i takes source
+# i / (number of rules) and rule i % (number of rules).
+# Inputs: DS, OUT and RULES. Optional: PLANS (default plans_10m), SETUP
+# (default weakest_train), PLANNER (default blind), TIME_LIMIT (default 10m),
+# MEMORY_LIMIT (default 8G). Run evaluate.sbatch first for runs.txt and the
+# oracle source.
+#SBATCH --job-name=plan-rule
+#SBATCH --partition=normal
+#SBATCH --cpus-per-task=1
+#SBATCH --mem=12G
+#SBATCH --time=4:00:00
+#SBATCH --output=logs/%x-%A_%a.out
+#SBATCH --error=logs/%x-%A_%a.err
+
+set -eo pipefail
+cd "${SLURM_SUBMIT_DIR:-$PWD}"
+[[ -f planner/plan_eval.py ]] || { echo "FATAL: submit from the public root" >&2; exit 2; }
+[[ -n "${DS:-}" && -n "${OUT:-}" && -n "${RULES:-}" ]] || { echo "FATAL: set DS, OUT and RULES" >&2; exit 2; }
+export TMPDIR="${PWD}/.claude/tmp" PYTHONDONTWRITEBYTECODE=1
+OUT="${OUT}/${DS}"
+SOURCES=(rep1 rep2 rep3 oracle random)
+read -r -a RULE_LIST <<< "${RULES}"
+i="${SLURM_ARRAY_TASK_ID:?run as an array job}"
+source="${SOURCES[$((i / ${#RULE_LIST[@]}))]}"
+rule="${RULE_LIST[$((i % ${#RULE_LIST[@]}))]}"
+setup="${SETUP:-weakest_train}"
+planner="${PLANNER:-blind}"
+
+mapfile -t RUNS < "${OUT}/runs.txt"
+args=(--dataset "${DS}" --setups "${setup}" --planners "${planner}" --rules "${rule}"
+      --time-limit "${TIME_LIMIT:-10m}" --memory-limit "${MEMORY_LIMIT:-8G}"
+      --out "${OUT}/${PLANS:-plans_10m}/${source}/${setup}_${planner}_${rule}")
+case "${source}" in
+    rep*) run="${RUNS[$((${source#rep} - 1))]}"
+          args+=(--export "${run}/planner_export.npz" --run "${run}") ;;
+    oracle) args+=(--export "${RUNS[0]}/planner_export.npz" --run "${RUNS[0]}"
+                   --source oracle --oracle "${OUT}/sources/oracle.npz") ;;
+    random) args+=(--export "${RUNS[0]}/planner_export.npz" --run "${RUNS[0]}"
+                   --source random --seed 0) ;;
+esac
+echo "== ${DS} ${source} ${setup} ${planner} ${rule} $(date +%T)"
+.venv-local/bin/python planner/plan_eval.py "${args[@]}"
+echo "== done $(date +%T)"
