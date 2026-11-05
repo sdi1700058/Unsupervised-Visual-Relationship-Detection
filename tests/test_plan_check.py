@@ -87,6 +87,18 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(ceiling["decoded"], 1.0)
 
 
+class BoundTests(unittest.TestCase):
+    def test_the_bound_is_the_largest_train_step(self):
+        """Every step of a real train clip passes, as a Latplan validator
+        accepts every real transition."""
+        xs = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 18]
+        frame_ids = ["a/%06d" % t for t in range(len(xs))]
+        gt = np.array([[box(float(x))] for x in xs])
+        model = pc.motion_bound(gt, frame_ids, ["train"] * len(xs))
+        self.assertEqual(model["max_step"], 8.0)
+        self.assertTrue(pc.passes(gt, model))
+
+
 class TableTests(unittest.TestCase):
     def setUp(self):
         learned = [record("0", True, valid=True, plan_length=1),

@@ -33,15 +33,16 @@ CANVAS = (300, 200)  # width, height, as in planner/plan_validity.py
 def motion_bound(gt_boxes, frame_ids, split):
     """The motion model of the true steps between neighbouring train frames.
 
-    A zero row after each step keeps the steps apart, because
-    `motion_model` counts only the steps that have an object at both ends.
+    The bound is the largest train step, so that every real train step
+    passes, as a Latplan validator accepts every real transition. A zero row
+    after each step keeps the steps apart.
     """
     pre, suc = clip_transitions(frame_ids)
     train = np.asarray(split)[pre] == "train"
     pre, suc = pre[train], suc[train]
     b = np.asarray(gt_boxes, dtype=np.float64)
     steps = np.stack([b[pre], b[suc], np.zeros_like(b[pre])], axis=1)
-    return motion_model(steps.reshape((-1,) + b.shape[1:]))
+    return motion_model(steps.reshape((-1,) + b.shape[1:]), percentile=100.0)
 
 
 def violations(boxes, model, canvas=CANVAS):
