@@ -5,6 +5,10 @@ A class is one triplet and a frame is one sample. `package_scores` calls
 `ivtmetrics.Recognition` 0.1.5 (CAMMA-public), and `own_scores` must agree
 with it to 1e-9. The predictors are those of `triplet_eval.py`, plus
 `fosae_any` and its baseline `presence`.
+`recognition` gives the package a copy of `Disentangle.decompose` that
+searches the class table once for each component, not once for each id
+of each frame. The scores do not change, and VidVRD runs about 20 times
+faster (measured 2026-11-04).
 
     .venv-local/bin/python metrics/ivt_eval.py --dataset se \\
         --out workbench/eval/triplet/<date>
@@ -126,14 +130,42 @@ def own_scores(clips, table):
 
 def recognition(table):
     """`ivtmetrics.Recognition` with the class table as its `bank`. The
-    constructor changes the numpy error state, so the old state goes back."""
+    constructor changes the numpy error state, so the old state goes back.
+    `decompose` is the copy of `_decompose_once`, for speed."""
     from ivtmetrics.recognition import Recognition
     old = np.geterr()
     m = Recognition(num_class=len(table))
     np.seterr(**old)
-    m.bank = np.asarray(table)
+    m.bank = np.array(table)
+    m.bank.flags.writeable = False
     _check_table(m.bank, m.num_class)
+    m.decompose = _decompose_once(m)
     return m
+
+
+def _decompose_once(m):
+    """`Disentangle.decompose` of the package, with one search of the table.
+
+    The package searches the class table again for each id of each frame.
+    This copy does the same search, with the same code, once for each
+    component, and keeps the classes of each id for the next frames. The
+    largest value of the classes of an id is the `np.max` of the package.
+    A new `m.bank` after the first search stops the run. `recognition`
+    gives a read-only copy of the table, so a change in place stops it too.
+    """
+    bank, groups = m.bank, {}
+
+    def decompose(inputs, component):
+        assert m.bank is bank, "the class table changed after the search"
+        if component not in groups:
+            column = bank[:, COLUMN[component]]
+            groups[component] = [
+                np.array([i for i, x in enumerate(column) if x == idx],
+                         dtype=np.intp)
+                for idx in sorted(np.unique(column))]
+        return [np.max(np.array(inputs[same_class]))
+                for same_class in groups[component]]
+    return decompose
 
 
 def package_scores(clips, table, components=COMPONENTS):
