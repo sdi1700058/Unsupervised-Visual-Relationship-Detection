@@ -34,6 +34,14 @@ command exit 1.
 invalid="ignore")` for the whole process. `recognition` puts the old state
 back.
 
+**Speed.** `Disentangle.decompose` searches the whole class table again
+for each id of each frame. On VidVRD (859 classes) this took 0.28 s for
+each frame, and the four VidVRD runs of job 50714216 did not end in 8 h
+(measured 2026-11-04). `recognition` gives the package a copy of
+`decompose` that does the search once for each component, and a frame then
+takes 0.013 s. The values and the AP are those of the package: see the tests,
+and the four SE files of 2026-11-01 did not change (measured 2026-11-04).
+
 **Predictors.** All take the box tracks and the categories from the truth.
 
 - `perfect`: the truth. Each component must give mAP 1.0.
@@ -172,14 +180,42 @@ def recognition(table):
 
     The constructor changes the numpy error state of the process, so the
     old state goes back. The shape assertion follows the assignment.
+    `decompose` is the copy of `_decompose_once`, for speed.
     """
     from ivtmetrics.recognition import Recognition
     old = np.geterr()
     m = Recognition(num_class=len(table))
     np.seterr(**old)
-    m.bank = np.asarray(table)
+    m.bank = np.array(table)
+    m.bank.flags.writeable = False
     _check_table(m.bank, m.num_class)
+    m.decompose = _decompose_once(m)
     return m
+
+
+def _decompose_once(m):
+    """`Disentangle.decompose` of the package, with one search of the table.
+
+    The package searches the class table again for each id of each frame.
+    This copy does the same search, with the same code, once for each
+    component, and keeps the classes of each id for the next frames. The
+    largest value of the classes of an id is the `np.max` of the package.
+    A new `m.bank` after the first search stops the run. `recognition`
+    gives a read-only copy of the table, so a change in place stops it too.
+    """
+    bank, groups = m.bank, {}
+
+    def decompose(inputs, component):
+        assert m.bank is bank, "the class table changed after the search"
+        if component not in groups:
+            column = bank[:, COLUMN[component]]
+            groups[component] = [
+                np.array([i for i, x in enumerate(column) if x == idx],
+                         dtype=np.intp)
+                for idx in sorted(np.unique(column))]
+        return [np.max(np.array(inputs[same_class]))
+                for same_class in groups[component]]
+    return decompose
 
 
 def package_scores(clips, table, components=COMPONENTS):

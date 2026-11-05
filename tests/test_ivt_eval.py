@@ -149,6 +149,76 @@ class TestPackage(unittest.TestCase):
         self.assertEqual(np.geterr(), before)
 
 
+@NEED_IVT
+class TestDecomposeOnce(unittest.TestCase):
+    """`recognition` searches the class table once for each component.
+
+    The package itself, with no change, is the reference. The ids skip
+    values and are not in class order, so a copy that reads ids by rank
+    or by order gives a different matrix.
+    """
+
+    def setUp(self):
+        rng = np.random.RandomState(2)
+        self.table = np.zeros((40, 6), dtype=int)
+        self.table[:, 0] = np.arange(40)
+        for j in range(1, 6):
+            self.table[:, j] = rng.choice([11, 0, 9, 3, 4], size=40)
+        self.clips = [((rng.rand(15, 40) < 0.3).astype(int),
+                       np.round(rng.rand(15, 40), 2)) for _ in range(3)]
+
+    def package(self):
+        from ivtmetrics.recognition import Recognition
+        old = np.geterr()
+        m = Recognition(num_class=len(self.table))
+        np.seterr(**old)
+        m.bank = self.table
+        return m
+
+    def test_extract_gives_the_values_and_types_of_the_package(self):
+        fast, slow = ie.recognition(self.table), self.package()
+        for component in ie.COMPONENTS:
+            for values in self.clips[0]:
+                got = fast.extract(values, component)
+                want = slow.extract(values, component)
+                self.assertEqual(got.dtype, want.dtype, component)
+                np.testing.assert_array_equal(got, want, component)
+
+    def test_the_video_ap_is_the_ap_of_the_package(self):
+        fast, slow = ie.recognition(self.table), self.package()
+        for m in (fast, slow):
+            for targets, scores in self.clips:
+                m.update(targets, scores)
+                m.video_end()
+        for component in ie.COMPONENTS:
+            got = fast.compute_video_AP(component)
+            want = slow.compute_video_AP(component)
+            np.testing.assert_array_equal(got["AP"], want["AP"], component)
+            self.assertEqual(got["mAP"], want["mAP"], component)
+
+    def test_the_table_is_searched_once_for_each_component(self):
+        m = ie.recognition(self.table)
+        with mock.patch("numpy.unique", wraps=np.unique) as unique:
+            for targets, scores in self.clips:
+                m.extract(targets, "iv")
+                m.extract(scores, "iv")
+        self.assertEqual(unique.call_count, 1)
+
+    def test_a_new_table_after_the_search_stops_the_run(self):
+        m = ie.recognition(self.table)
+        m.extract(self.clips[0][0], "i")
+        m.bank = self.table.copy()
+        with self.assertRaises(AssertionError):
+            m.extract(self.clips[0][0], "i")
+
+    def test_the_table_of_the_package_cannot_change_in_place(self):
+        m = ie.recognition(self.table)
+        with self.assertRaises(ValueError):
+            m.bank[1, 1] = 2
+        self.table[1, 1] = 2
+        self.assertNotEqual(m.bank[1, 1], 2)
+
+
 # ------------------------------------------------------------ predictors
 
 def _ivt_rung(root):
