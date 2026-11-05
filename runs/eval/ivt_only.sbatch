@@ -17,12 +17,13 @@
 # WHY THESE LIMITS. Measured on 2026-11-04 on VidVRD, with the one search
 # of the class table in metrics/ivt_eval.py: 0.013 s for each frame row of
 # the package. One source has 8 predictors and 50490 frame rows for each
-# predictor, so about 1.5 h. 4 h gives a margin of more than 2. Each source
-# needs about 3 GB (estimated from the arrays it keeps).
+# predictor, so about 1.5 h. 4 h gives a margin of more than 2. Four VidVRD
+# sources used 25 GB together (MaxRSS of job 51132104), so 40 GB.
+# Optional: SOURCES, a subset of "rep1 rep2 rep3 random" (the default).
 #SBATCH --job-name=ivt-only
 #SBATCH --partition=normal
 #SBATCH --cpus-per-task=5
-#SBATCH --mem=24G
+#SBATCH --mem=40G
 #SBATCH --time=4:00:00
 #SBATCH --output=logs/%x-%j.out
 #SBATCH --error=logs/%x-%j.err
@@ -49,17 +50,16 @@ step() {
 }
 
 pids=()
-r=0
-for run in "${RUNS[@]}"; do
-    r=$((r + 1))
-    step "ivt_rep${r}" ${PY} metrics/ivt_eval.py --dataset "${DS}" \
-        --export "${run}/planner_export.npz" --run "${run}" \
-        --out "${OUT}/triplet/rep${r}" &
+for source in ${SOURCES:-rep1 rep2 rep3 random}; do
+    if [[ "${source}" == random ]]; then
+        file="${RANDOM_EXPORT}" run="${FIRST}"
+    else
+        run="${RUNS[$((${source#rep} - 1))]}" file="${run}/planner_export.npz"
+    fi
+    step "ivt_${source}" ${PY} metrics/ivt_eval.py --dataset "${DS}" \
+        --export "${file}" --run "${run}" --out "${OUT}/triplet/${source}" &
     pids+=("$!")
 done
-step ivt_random ${PY} metrics/ivt_eval.py --dataset "${DS}" \
-    --export "${RANDOM_EXPORT}" --run "${FIRST}" --out "${OUT}/triplet/random" &
-pids+=("$!")
 
 failed=0
 for pid in "${pids[@]}"; do wait "${pid}" || failed=$((failed + 1)); done
