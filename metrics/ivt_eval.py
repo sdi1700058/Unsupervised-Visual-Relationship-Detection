@@ -20,6 +20,7 @@ import argparse
 import json
 import os
 import sys
+import weakref
 
 import numpy as np
 
@@ -152,11 +153,14 @@ def _decompose_once(m):
     largest value of the classes of an id is the `np.max` of the package.
     A new `m.bank` after the first search stops the run. `recognition`
     gives a read-only copy of the table, so a change in place stops it too.
+    The copy holds `m` by a weak reference. A strong one makes a reference
+    cycle, and the arrays of `m` then stay in memory until the cycle
+    collector runs: the four VidVRD sources of job 51132104 used 25 GB.
     """
-    bank, groups = m.bank, {}
+    owner, bank, groups = weakref.ref(m), m.bank, {}
 
     def decompose(inputs, component):
-        assert m.bank is bank, "the class table changed after the search"
+        assert owner().bank is bank, "the class table changed after the search"
         if component not in groups:
             column = bank[:, COLUMN[component]]
             groups[component] = [

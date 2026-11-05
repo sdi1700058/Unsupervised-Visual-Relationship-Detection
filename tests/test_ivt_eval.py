@@ -218,6 +218,25 @@ class TestDecomposeOnce(unittest.TestCase):
         self.table[1, 1] = 2
         self.assertNotEqual(m.bank[1, 1], 2)
 
+    def test_the_package_object_goes_without_the_cycle_collector(self):
+        # A Recognition keeps the arrays of all its clips. A reference cycle
+        # keeps them until the cycle collector runs (24 GB on VidVRD).
+        import gc
+        import weakref
+        was_on = gc.isenabled()
+        gc.disable()
+        try:
+            m = ie.recognition(self.table)
+            m.update(*self.clips[0])
+            m.video_end()
+            m.compute_video_AP("i")
+            probe = weakref.ref(m)
+            del m
+            self.assertIsNone(probe())
+        finally:
+            if was_on:
+                gc.enable()
+
 
 # ------------------------------------------------------------ predictors
 
