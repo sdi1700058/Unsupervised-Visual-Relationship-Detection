@@ -187,15 +187,15 @@ def source_of(plans_path):
 
 
 def merge(paths):
-    """One result from the plan files of one source, one file for each setup
-    and planner. The ceiling depends on the tasks only, so the first is kept."""
+    """One result from the plan files of one source. The ceiling of a rule
+    depends on its tasks only, so the first file with that rule gives it."""
     out = {"records": []}
     for path in paths:
         with open(path) as f:
             doc = json.load(f)
         out["records"] += doc["records"]
-        if "ceiling" in doc and "ceiling" not in out:
-            out["ceiling"] = doc["ceiling"]
+        for rule, c in doc.get("ceiling", {}).items():
+            out.setdefault("ceiling", {}).setdefault(rule, c)
     return out
 
 

@@ -65,6 +65,10 @@ class RunTests(unittest.TestCase):
                          per_rule=2, seed=0, ks=(2, 4), rules=("general_k2",))
             self.assertEqual(set(r["rule"] for r in res["records"]), {"general_k2"})
             self.assertEqual(list(res["tasks"]), ["general_k2"])
+            with self.assertRaises(SystemExit):
+                pe.run("vidvrd", z, f, split, docs, None, None,
+                       ("weakest_train",), ("blind",), tmp, "60s", "2G",
+                       per_rule=2, seed=0, ks=(2,), rules=("S1_action",))
         finally:
             shutil.rmtree(tmp)
 

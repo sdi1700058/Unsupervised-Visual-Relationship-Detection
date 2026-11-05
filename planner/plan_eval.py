@@ -75,6 +75,9 @@ def run(dataset, latents, frame_ids, split, docs, labels, labels_aa, setups,
     by_rule = tasks.all_tasks(dataset, frame_ids, z, labels, labels_aa, docs,
                               test_clips, seed=seed, per_rule=per_rule, ks=ks)
     if rules:
+        unknown = sorted(set(rules) - set(by_rule))
+        if unknown:
+            raise SystemExit("%s has no rule %s" % (dataset, ", ".join(unknown)))
         by_rule = dict((n, v) for n, v in by_rule.items() if n in rules)
     pre, suc = operators.transitions(z, frame_ids, split)
     train_states = set(s.tobytes() for s in np.vstack([pre, suc]))

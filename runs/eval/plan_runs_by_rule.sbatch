@@ -3,15 +3,15 @@
 # for each source and rule. Use it for long planner limits, where one array
 # task of plan_runs.sbatch would take too long.
 #
-#   sbatch --array=0-34 --export=ALL,DS=se,OUT=workbench/eval/pipeline/2026-11-01,\
-#   PLANS=plans_10m,RULES="S1_action general_k2",TIME_LIMIT=10m,MEMORY_LIMIT=8G \
+#   sbatch --array=0-9 --export=ALL,DS=se,OUT=workbench/eval/pipeline/2026-11-01,PLANS=plans_10m,RULES="S1_action general_k2" \
 #          runs/eval/plan_runs_by_rule.sbatch
 #
 # Sources: rep1, rep2, rep3, oracle, random (seed 0). Task i takes source
-# i / (number of rules) and rule i % (number of rules).
+# i / (number of rules) and rule i % (number of rules). The array is 0 to
+# 5 x (number of rules) - 1.
 # Inputs: DS, OUT and RULES. Optional: PLANS (default plans_10m), SETUP
 # (default weakest_train), PLANNER (default blind), TIME_LIMIT (default 10m),
-# MEMORY_LIMIT (default 8G). Run evaluate.sbatch first for runs.txt and the
+# MEMORY_LIMIT (default 8G), PER_RULE. Run evaluate.sbatch first for runs.txt and the
 # oracle source.
 #SBATCH --job-name=plan-rule
 #SBATCH --partition=normal
@@ -39,6 +39,7 @@ mapfile -t RUNS < "${OUT}/runs.txt"
 args=(--dataset "${DS}" --setups "${setup}" --planners "${planner}" --rules "${rule}"
       --time-limit "${TIME_LIMIT:-10m}" --memory-limit "${MEMORY_LIMIT:-8G}"
       --out "${OUT}/${PLANS:-plans_10m}/${source}/${setup}_${planner}_${rule}")
+[[ -n "${PER_RULE:-}" ]] && args+=(--per-rule "${PER_RULE}")
 case "${source}" in
     rep*) run="${RUNS[$((${source#rep} - 1))]}"
           args+=(--export "${run}/planner_export.npz" --run "${run}") ;;

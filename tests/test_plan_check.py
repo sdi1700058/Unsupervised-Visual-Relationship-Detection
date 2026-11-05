@@ -147,6 +147,17 @@ class TestMerge(unittest.TestCase):
         self.assertEqual(got["records"], [{"k": 0}, {"k": 1}])
         self.assertEqual(got["ceiling"], {"S1": 0})
 
+    def test_merge_joins_the_ceilings_of_files_with_other_rules(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for rule in ("S1", "k2"):
+                paths.append(os.path.join(d, rule + ".json"))
+                with open(paths[-1], "w") as f:
+                    json.dump({"records": [], "ceiling": {rule: 1}}, f)
+            got = pc.merge(paths)
+        self.assertEqual(got["ceiling"], {"S1": 1, "k2": 1})
+
 
 if __name__ == "__main__":
     unittest.main()
