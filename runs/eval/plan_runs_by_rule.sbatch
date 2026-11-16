@@ -11,8 +11,9 @@
 # 5 x (number of rules) - 1.
 # Inputs: DS, OUT and RULES. Optional: PLANS (default plans_10m), SETUP
 # (default weakest_train), PLANNER (default blind), TIME_LIMIT (default 10m),
-# MEMORY_LIMIT (default 8G), PER_RULE. Run evaluate.sbatch first for runs.txt and the
-# oracle source.
+# MEMORY_LIMIT (default 8G), PER_RULE, TASKS (a task file of planner/tasks.py,
+# the same tasks for every source). Run evaluate.sbatch first for runs.txt and
+# the oracle source.
 #SBATCH --job-name=plan-rule
 #SBATCH --partition=normal
 #SBATCH --cpus-per-task=1
@@ -40,6 +41,7 @@ args=(--dataset "${DS}" --setups "${setup}" --planners "${planner}" --rules "${r
       --time-limit "${TIME_LIMIT:-10m}" --memory-limit "${MEMORY_LIMIT:-8G}"
       --out "${OUT}/${PLANS:-plans_10m}/${source}/${setup}_${planner}_${rule}")
 [[ -n "${PER_RULE:-}" ]] && args+=(--per-rule "${PER_RULE}")
+[[ -n "${TASKS:-}" ]] && args+=(--tasks "${TASKS}")
 case "${source}" in
     rep*) run="${RUNS[$((${source#rep} - 1))]}"
           args+=(--export "${run}/planner_export.npz" --run "${run}") ;;

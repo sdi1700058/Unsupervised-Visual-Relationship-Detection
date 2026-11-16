@@ -63,6 +63,54 @@ class TaskTests(unittest.TestCase):
                              {"a": {}, "b": {}}, ["a", "b"], per_rule=3, ks=(1,))
         self.assertEqual(got, again)
 
+    def test_general_without_latents_takes_every_pair_of_frames(self):
+        got = pt.general_tasks(self.f, None, ["a"], ks=(2,))[2]
+        self.assertEqual([(t["i"], t["j"]) for t in got],
+                         [(i, i + 2) for i in range(8)])
+
+    def test_a_task_file_gives_the_rows_of_each_source(self):
+        import os
+        import tempfile
+        by_rule = pt.all_tasks("vidvrd", self.f, None, None, None,
+                               {"a": {}, "b": {}}, ["a", "b"], per_rule=3,
+                               ks=(1,))
+        other = self.f[10:] + self.f[:10]  # clip b first, rows in frame order
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "tasks.json")
+            pt.write_task_file(path, by_rule, seed=0)
+            got = pt.read_task_file(path, other)
+        self.assertEqual(sorted(got), sorted(by_rule))
+        for name in by_rule:
+            self.assertEqual([(t["clip"], t["i"], t["j"]) for t in got[name]],
+                             [(t["clip"], t["i"], t["j"]) for t in by_rule[name]])
+            for t in got[name]:
+                self.assertEqual(other[t["row_i"]], "%s/%06d" % (t["clip"], t["i"]))
+                self.assertEqual(other[t["row_j"]], "%s/%06d" % (t["clip"], t["j"]))
+
+    def test_a_task_file_stops_on_a_missing_frame(self):
+        import os
+        import tempfile
+        by_rule = {"general_k2": pt.general_tasks(self.f, None, ["a"], ks=(2,))[2]}
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "tasks.json")
+            pt.write_task_file(path, by_rule, seed=0)
+            with self.assertRaises(SystemExit):
+                pt.read_task_file(path, self.f[:5])
+
+    def test_a_task_file_stops_on_a_reversed_task_or_another_dataset(self):
+        import json
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "tasks.json")
+            with open(path, "w") as f:
+                json.dump({"dataset": "se", "tasks": {"general_k2": [
+                    {"clip": "a", "i": 4, "j": 2}]}}, f)
+            with self.assertRaises(SystemExit):
+                pt.read_task_file(path, self.f)
+            with self.assertRaises(SystemExit):
+                pt.read_task_file(path, self.f, dataset="kit")
+
 
 if __name__ == "__main__":
     unittest.main()

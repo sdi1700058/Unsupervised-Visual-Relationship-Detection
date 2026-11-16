@@ -129,6 +129,29 @@ class TableTests(unittest.TestCase):
                          (4, 0.75, 0.75))
         self.assertAlmostEqual(row["optimal"], 1.0 / 3)
 
+    def test_start_is_goal_counts_apart_not_as_found(self):
+        learned = [record("0", True, valid=True, plan_length=0,
+                          reason="start_is_goal"),
+                   record("1", True, valid=True, i=1, j=2, reason="found"),
+                   record("2", False, valid=False, i=2, j=3,
+                          reason="out_of_time")]
+        oracle = [record("0", True, plan_length=1, reason="found")]
+        rows = dict((r["source"], r) for r in pc.summary(
+            {"learned_rep1": {"records": learned}, "oracle": {"records": oracle}}))
+        row = rows["learned_rep1"]
+        self.assertEqual((row["tasks"], row["start_is_goal"]), (3, 1))
+        self.assertAlmostEqual(row["found"], 1.0 / 3)
+        self.assertAlmostEqual(row["valid"], 1.0 / 3)
+        self.assertEqual(row["optimal"], 0.0)
+
+    def test_an_oracle_start_equal_to_goal_gives_no_optimal_length(self):
+        oracle = [record("0", True, plan_length=0, reason="start_is_goal"),
+                  record("1", True, plan_length=2, i=1, j=2, reason="found")]
+        lengths = pc.oracle_lengths(oracle)
+        self.assertEqual(len(lengths), 1)
+        learned = [record("0", True, valid=True, plan_length=2, reason="found")]
+        self.assertIsNone(pc.optimal(learned[0], lengths))
+
     def test_the_table_is_markdown(self):
         self.assertIn("| r | s | blind | learned_rep1 | 4 |",
                       pc.table(self.results))

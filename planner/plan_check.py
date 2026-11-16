@@ -116,9 +116,11 @@ def task_key(r):
 
 
 def oracle_lengths(records):
-    """The blind plan length of each oracle task that has a plan."""
+    """The blind plan length of each oracle task that has a plan. A start
+    equal to the goal is no plan, so it gives no length."""
     return dict((task_key(r), r["plan_length"]) for r in records
-                if r["planner"] == "blind" and r["found"])
+                if r["planner"] == "blind" and r["found"]
+                and r.get("reason") != "start_is_goal")
 
 
 def optimal(record, lengths):
@@ -134,10 +136,17 @@ def _share(values):
     return float(np.mean(values)) if values else None
 
 
+def _apart(values, same):
+    """Each value, False where the start equals the goal, None kept."""
+    return [None if v is None else (v and not s) for v, s in zip(values, same)]
+
+
 def summary(results_by_source):
     """The found, valid and optimal shares by rule, setup, planner and source.
 
-    The source named `oracle` gives the optimal lengths.
+    The source named `oracle` gives the optimal lengths. A task whose start
+    equals its goal in a source counts apart, not as found, valid or optimal
+    (DECISIONS 2026-11-15).
     """
     oracle = results_by_source.get("oracle", {"records": []})["records"]
     lengths = oracle_lengths(oracle)
@@ -149,13 +158,15 @@ def summary(results_by_source):
     rows = []
     for (rule, setup, planner, source), rs in sorted(groups.items()):
         oracle_source = source == "oracle"
+        same = [r.get("reason") == "start_is_goal" for r in rs]
         rows.append({
             "rule": rule, "setup": setup, "planner": planner, "source": source,
-            "tasks": len(rs),
-            "found": _share([r["found"] for r in rs]),
-            "valid": None if oracle_source else _share([r.get("valid") for r in rs]),
+            "tasks": len(rs), "start_is_goal": sum(same),
+            "found": _share(_apart([r["found"] for r in rs], same)),
+            "valid": None if oracle_source else _share(
+                _apart([r.get("valid") for r in rs], same)),
             "optimal": None if oracle_source else _share(
-                [optimal(r, lengths) for r in rs])})
+                _apart([optimal(r, lengths) for r in rs], same))})
     return rows
 
 
@@ -165,12 +176,13 @@ def _num(x):
 
 def table(results_by_source):
     """The summary and the ceiling of each source as Markdown."""
-    out = ["| rule | setup | planner | source | tasks | found | valid | optimal |",
-           "|---|---|---|---|---|---|---|---|"]
+    out = ["| rule | setup | planner | source | tasks | start is goal | found | valid | optimal |",
+           "|---|---|---|---|---|---|---|---|---|"]
     for r in summary(results_by_source):
-        out.append("| %s | %s | %s | %s | %d | %s | %s | %s |" % (
+        out.append("| %s | %s | %s | %s | %d | %d | %s | %s | %s |" % (
             r["rule"], r["setup"], r["planner"], r["source"], r["tasks"],
-            _num(r["found"]), _num(r["valid"]), _num(r["optimal"])))
+            r["start_is_goal"], _num(r["found"]), _num(r["valid"]),
+            _num(r["optimal"])))
     out += ["", "Ceiling: the share of real windows that pass every rule.", "",
             "| rule | source | windows | decoded boxes | true boxes |",
             "|---|---|---|---|---|"]

@@ -10,7 +10,10 @@ The plan traces go to an npz file, which `planner/plan_check.py` checks::
     .venv-local/bin/python planner/plan_eval.py --dataset se --export E.npz \\
         --run RUN_DIR --out DIR [--source learned|random|R1|R2|oracle] [--seed 0] \\
         [--oracle ORACLE.npz] [--setups ...] [--planners ...] \\
-        [--time-limit 10m] [--memory-limit 8G] [--per-rule 20]
+        [--time-limit 10m] [--memory-limit 8G] [--per-rule 20] [--tasks FILE]
+
+With `--tasks`, the tasks come from a task file (`planner/tasks.py`), the
+same for every source.
 """
 
 import argparse
@@ -63,17 +66,25 @@ def real_changes(z, task):
 
 def run(dataset, latents, frame_ids, split, docs, labels, labels_aa, setups,
         planners, out_dir, time_limit, memory_limit, per_rule=tasks.PER_RULE,
-        seed=0, ks=tasks.KS, task_splits=("test",), rules=None):
+        seed=0, ks=tasks.KS, task_splits=("test",), rules=None,
+        task_file=None):
     """Every task, setup and planner of one source. Returns the records.
 
-    The tasks come from the clips whose split is in `task_splits`. `rules`
-    keeps only the named rules.
+    The tasks come from `task_file`, or else from the clips whose split is in
+    `task_splits`. `rules` keeps only the named rules.
     """
     z = np.asarray(latents).astype(np.int8)
-    test_clips = sorted(set(clip_of(f) for f, s in zip(frame_ids, split)
-                            if s in task_splits))
-    by_rule = tasks.all_tasks(dataset, frame_ids, z, labels, labels_aa, docs,
-                              test_clips, seed=seed, per_rule=per_rule, ks=ks)
+    if task_file:
+        by_rule = tasks.read_task_file(task_file, frame_ids, dataset)
+        with open(task_file) as f:
+            task_splits = {"test": ("test",), "testval": ("test", "val")}[
+                json.load(f).get("clips", "test")]
+    else:
+        test_clips = sorted(set(clip_of(f) for f, s in zip(frame_ids, split)
+                                if s in task_splits))
+        by_rule = tasks.all_tasks(dataset, frame_ids, z, labels, labels_aa,
+                                  docs, test_clips, seed=seed,
+                                  per_rule=per_rule, ks=ks)
     if rules:
         unknown = sorted(set(rules) - set(by_rule))
         if unknown:
@@ -110,6 +121,7 @@ def run(dataset, latents, frame_ids, split, docs, labels, labels_aa, setups,
                                             trace, train_states, train_steps),
                                         trace=key))
     return {"dataset": dataset, "task_splits": list(task_splits),
+            "task_file": task_file,
             "setups": list(setups),
             "planners": list(planners), "time_limit": time_limit,
             "memory_limit": memory_limit,
@@ -127,7 +139,7 @@ def table(result):
     rows = {}
     for r in result["records"]:
         rows.setdefault((r["rule"], r["setup"], r["planner"]), []).append(r)
-    out = ["| rule | setup | planner | tasks | found | start is goal | "
+    out = ["| rule | setup | planner | tasks | found (start is goal apart) | start is goal | "
            "mean seconds | mean plan length | mean real changes | "
            "memorised states |",
            "|---|---|---|---|---|---|---|---|---|---|"]
@@ -135,7 +147,7 @@ def table(result):
         rs = rows[key]
         out.append("| %s | %s | %s | %d | %.2f | %d | %s | %s | %s | %s |" % (
             key[0], key[1], key[2], len(rs),
-            np.mean([x["found"] for x in rs]),
+            np.mean([x["found"] and x["reason"] != "start_is_goal" for x in rs]),
             sum(x["reason"] == "start_is_goal" for x in rs),
             "%.2f" % _mean([x["seconds"] for x in rs]),
             "%.2f" % _mean([x["plan_length"] for x in rs if x["found"]] or [0]),
@@ -179,6 +191,7 @@ def main(argv=None):
     ap.add_argument("--rules", nargs="+", help="only these rules of the tasks")
     ap.add_argument("--clips", default="test", choices=("test", "testval"),
                     help="the clips of the tasks: test, or test and val")
+    ap.add_argument("--tasks", help="a task file, the same for every source")
     a = ap.parse_args(argv)
     if a.source == "oracle":
         src = dict(np.load(a.oracle))
@@ -200,7 +213,7 @@ def main(argv=None):
                  labels_aa, a.setups, a.planners, a.out, a.time_limit,
                  a.memory_limit, per_rule=a.per_rule, seed=a.seed,
                  task_splits=("test",) if a.clips == "test" else ("test", "val"),
-                 rules=a.rules)
+                 rules=a.rules, task_file=a.tasks)
     stem = os.path.join(a.out, "plans_%s_%s%s_%s" % (
         a.dataset, a.source, "" if a.source in ("learned", "oracle")
         else "_seed%d" % a.seed, a.clips))

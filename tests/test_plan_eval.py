@@ -52,6 +52,41 @@ class RunTests(unittest.TestCase):
         finally:
             shutil.rmtree(tmp)
 
+    def test_a_task_file_gives_every_source_the_same_tasks(self):
+        from planner import tasks as pt
+        tmp = tempfile.mkdtemp()
+        try:
+            f = ["a/%06d" % t for t in range(6)] + ["b/%06d" % t for t in range(6)]
+            split = np.array(["train"] * 6 + ["test"] * 6)
+            docs = {"a": {}, "b": {}}
+            by_rule = pt.all_tasks("vidvrd", f, None, None, None, docs, ["b"],
+                                   per_rule=2, ks=(2,))
+            path = os.path.join(tmp, "tasks.json")
+            pt.write_task_file(path, by_rule, seed=0)
+            keys = []
+            for z in (np.zeros((12, 2), dtype=np.int8),
+                      np.array([[0, 0], [1, 0], [1, 1], [0, 1], [0, 0], [1, 0]] * 2,
+                               dtype=np.int8)):
+                res = pe.run("vidvrd", z, f, split, docs, None, None,
+                             ("weakest_train",), ("blind",), tmp, "60s", "2G",
+                             task_file=path)
+                keys.append(sorted((r["rule"], r["clip"], r["i"], r["j"])
+                                   for r in res["records"]))
+            self.assertEqual(keys[0], keys[1])
+            self.assertTrue(keys[0])
+        finally:
+            shutil.rmtree(tmp)
+
+    def test_the_table_counts_a_start_equal_to_goal_apart(self):
+        res = {"records": [
+            dict(rule="r", setup="s", planner="blind", found=True,
+                 reason="start_is_goal", seconds=0.0, plan_length=0,
+                 real_changes=0, memorisation={"states": None}, search_seconds=0.0, cost=0),
+            dict(rule="r", setup="s", planner="blind", found=True,
+                 reason="found", seconds=1.0, plan_length=2,
+                 real_changes=1, memorisation={"states": 1.0}, search_seconds=1.0, cost=2)]}
+        self.assertIn("| r | s | blind | 2 | 0.50 | 1 |", pe.table(res))
+
     def test_rules_keep_only_the_named_rules(self):
         tmp = tempfile.mkdtemp()
         try:

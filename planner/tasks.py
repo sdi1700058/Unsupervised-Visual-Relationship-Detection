@@ -4,9 +4,17 @@ A task is (clip, i, j) with i < j (spec section 4). The general rule takes
 j = i + k for each k in `KS`, where the two frames have different latents.
 The special rules take the pairs that the labels or the true relations give.
 Each rule and each k keeps at most `PER_RULE` tasks, drawn with a seed.
-S5 and S6 on HA-ViD and KIT need whole-take files that do not exist, so this
-module does not make them.
+A task file holds the tasks of one dataset, and every source reads it. Its
+general tasks need different ground-truth latents (the oracle export), so
+that the truth changes in each task (the author, 2026-11-15). S5 and S6 on
+HA-ViD and KIT need whole-take files that do not exist, so this module does
+not make them::
+
+    .venv-local/bin/python -m planner.tasks --dataset se --export E.npz \
+        --run RUN_DIR --oracle ORACLE.npz --out tasks_se.json [--seed 0]
 """
+
+import json
 
 import numpy as np
 
@@ -31,9 +39,9 @@ def _task(rule, clip, i, j, rows):
 
 def general_tasks(frame_ids, latents, clips, ks=KS):
     """`{k: [task]}`: each pair (i, i + k) of a clip in `clips` whose two
-    frames have rows and different latents."""
+    frames have rows and, when `latents` is not None, different latents."""
     rows = clip_rows(frame_ids)
-    z = np.asarray(latents)
+    z = None if latents is None else np.asarray(latents)
     out = {}
     for k in ks:
         found = []
@@ -41,7 +49,7 @@ def general_tasks(frame_ids, latents, clips, ks=KS):
             fr = rows.get(clip, {})
             for i in sorted(fr):
                 j = i + k
-                if j in fr and (z[fr[i]] != z[fr[j]]).any():
+                if j in fr and (z is None or (z[fr[i]] != z[fr[j]]).any()):
                     found.append(_task("general", clip, i, j, fr))
         out[k] = found
     return out
@@ -168,3 +176,88 @@ def all_tasks(dataset, frame_ids, latents, labels, labels_aa, docs, clips,
             ts = [ts[p] for p in pick]
         out[name] = ts
     return out
+
+
+def write_task_file(path, by_rule, **meta):
+    """Write the tasks `{name: [task]}` as (clip, i, j), with `meta`."""
+    doc = dict(meta, tasks=dict(
+        (name, [{"clip": t["clip"], "i": t["i"], "j": t["j"]} for t in ts])
+        for name, ts in by_rule.items()))
+    with open(path, "w") as f:
+        json.dump(doc, f, indent=1, sort_keys=True)
+
+
+def read_task_file(path, frame_ids, dataset=None):
+    """`{name: [task]}` of a task file, with the rows of `frame_ids`.
+
+    It stops on a task file of another `dataset`, on a task with i >= j and
+    on a task whose rows are not in frame order.
+    """
+    with open(path) as f:
+        doc = json.load(f)
+    if dataset is not None and doc.get("dataset") not in (None, dataset):
+        raise SystemExit("%s holds the tasks of %s, not of %s"
+                         % (path, doc.get("dataset"), dataset))
+    rows = clip_rows(frame_ids)
+    out = {}
+    for name, ts in doc["tasks"].items():
+        out[name] = []
+        for t in ts:
+            fr = rows.get(t["clip"], {})
+            if t["i"] not in fr or t["j"] not in fr:
+                raise SystemExit("%s: no row for %s frames %d and %d"
+                                 % (path, t["clip"], t["i"], t["j"]))
+            if not t["i"] < t["j"] or not fr[t["i"]] < fr[t["j"]]:
+                raise SystemExit("%s: %s frames %d and %d are not in order"
+                                 % (path, t["clip"], t["i"], t["j"]))
+            out[name].append(_task(name, t["clip"], t["i"], t["j"], fr))
+    return out
+
+
+def main(argv=None):
+    import argparse
+    import os
+    from metrics.action_labels import labels_for
+    from metrics.sources import clip_of, read_split, row_split
+    from metrics.triplet_eval import dataset_spec
+    ap = argparse.ArgumentParser(description="write the task file of a dataset")
+    ap.add_argument("--dataset", required=True,
+                    choices=("se", "havid", "kit", "vidvrd"))
+    ap.add_argument("--export", required=True, help="an export, for its frames")
+    ap.add_argument("--oracle", required=True,
+                    help="the oracle export: general tasks need its latents to differ")
+    ap.add_argument("--run", required=True, help="the run, for its split")
+    ap.add_argument("--truth", help="a truth folder instead of the default")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--per-rule", type=int, default=PER_RULE)
+    ap.add_argument("--clips", default="test", choices=("test", "testval"))
+    a = ap.parse_args(argv)
+    frame_ids = [str(f) for f in np.load(a.export)["frame_ids"]]
+    oracle = np.load(a.oracle)
+    if [str(f) for f in oracle["frame_ids"]] != frame_ids:
+        raise SystemExit("the oracle export has other frames than the export")
+    split = row_split(frame_ids, read_split(a.run))
+    keep = ("test",) if a.clips == "test" else ("test", "val")
+    clips = sorted(set(clip_of(f) for f, s in zip(frame_ids, split) if s in keep))
+    truth = dataset_spec(a.dataset, export=a.export, run=a.run,
+                         truth=a.truth)["truth"]
+    docs = {}
+    for clip in sorted(set(clip_of(f) for f in frame_ids)):
+        with open(os.path.join(truth, clip + ".json")) as f:
+            docs[clip] = json.load(f)
+    labels = labels_for(a.dataset, frame_ids) if a.dataset == "kit" else None
+    labels_aa = (labels_for("havid", frame_ids, level="aa")
+                 if a.dataset == "havid" else None)
+    by_rule = all_tasks(a.dataset, frame_ids, oracle["latents"], labels,
+                        labels_aa, docs, clips, seed=a.seed, per_rule=a.per_rule)
+    write_task_file(a.out, by_rule, dataset=a.dataset, seed=a.seed,
+                    per_rule=a.per_rule, clips=a.clips, export=a.export,
+                    run=a.run, oracle=a.oracle,
+                    general="different oracle latents")
+    print("wrote %s: %s" % (a.out, ", ".join(
+        "%s %d" % (n, len(v)) for n, v in sorted(by_rule.items()))))
+
+
+if __name__ == "__main__":
+    main()
