@@ -1,6 +1,6 @@
 """Keep the weights of the best val epoch, and score held-out states.
 
-Found 2026-10-06: every run saved its weights at the last epoch only, while
+Before the keeper, every run saved its weights at the last epoch only, while
 its val BCE was lowest near epoch 1,000 of 5,000 and rose after, so the best
 weights could not be tested. `model/train/best.py` and the scores in
 `model/train/baseline.py` import nothing from the `model` package, so they load here
@@ -60,8 +60,7 @@ class BestKeeper(unittest.TestCase):
 
 class FromEpoch(unittest.TestCase):
     """The val BCE is high and unstable until the pre-encoder fade-in ends,
-    and spikes at its end, so the keeper counts only from then on. Found
-    2026-10-06 by an adversary on the runs of 5,000 epochs."""
+    and spikes at its end, so the keeper counts only from then on."""
 
     def test_an_epoch_before_the_start_is_not_kept(self):
         keeper = best.BestKeeper(start=3)

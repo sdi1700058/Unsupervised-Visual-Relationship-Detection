@@ -71,7 +71,7 @@ while read -r clip; do
     # that a filled clip is one it cannot say anything about.
     # stdout is suppressed and stderr is NOT. The line below used to read
     # `>/dev/null 2>&1`, so a clip that failed printed "export failed" and
-    # nothing about why -- including when the cause was the memory cap, which
+    # nothing about why: including when the cause was the memory cap, which
     # looks identical to a malformed annotation.
     if ( ulimit -v "${MEM_KB}"
          "${PY}" planner/position_oracle.py "${ANN}" \
@@ -89,10 +89,9 @@ echo
 echo "built ${built}, already had ${skipped}, failed ${failed}"
 echo "total exports: ${total}"
 
-# An empty output directory is a failure, and it used to exit 0. The callers
-# read that as "the dataset is built": runs/experiments/M4_temporal_distance and
-# sh/dataset.sh (archived, see workbench/ARCHIVE.md) both run this and carry straight on, so a run where every
-# clip failed reached the scorer as an empty dataset rather than as an error.
+# An empty output directory is a failure. With exit 0, a caller reads it as
+# "the dataset is built", and a run where every clip failed reaches the
+# scorer as an empty dataset rather than as an error.
 if (( total == 0 )); then
     echo >&2
     echo "FATAL: ${OUT_DIR} holds no export, so nothing was built." >&2

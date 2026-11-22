@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# runs/data/download_vidvrd.sh — Download ImageNet-VidVRD and extract frames.
+# runs/data/download_vidvrd.sh: Download ImageNet-VidVRD and extract frames.
 #
 # Usage:
 #   bash runs/data/download_vidvrd.sh [--annotations-only] [--force]
-#   FPS=3 bash runs/data/download_vidvrd.sh          # extract at 3fps → data/video/vidvrd/frames_3fps/ (recommended)
+#   FPS=3 bash runs/data/download_vidvrd.sh          # extract at 3fps -> data/video/vidvrd/frames_3fps/ (recommended)
 #
 # Skips downloads/extraction if already complete. Use --force to re-download.
 # Requires: wget, ffmpeg, unzip
@@ -38,10 +38,9 @@ else
 fi
 
 # Both flags are documented as optional and independent, so match them by name
-# rather than by position. Read positionally, `--force` alone landed in $1 and
-# was tested only against "--annotations-only": it matched neither check, so
-# the run neither stopped after the annotations nor re-downloaded anything,
-# and the flag did exactly nothing without saying so.
+# rather than by position. Read positionally,
+# `--force` alone lands in $1 and matches neither check, so the flag does
+# nothing without saying so.
 ANNOTATIONS_ONLY=""
 FORCE=""
 for arg in "$@"; do
@@ -60,7 +59,7 @@ mkdir -p "${RAW_DIR}" "${ANN_DIR}" "${FRAMES_DIR}"
 
 HF_BASE="https://huggingface.co/datasets/shangxd/imagenet-vidvrd/resolve/main"
 
-# ── Check if annotations already downloaded ────────────────────────────────
+# Check if annotations already downloaded
 ANN_COUNT=$(find "${ANN_DIR}" -name "*.json" 2>/dev/null | wc -l)
 if [[ ${ANN_COUNT} -gt 0 && "${FORCE}" != "--force" ]]; then
     echo "[1] Annotations already present (${ANN_COUNT} JSONs). Skipping."
@@ -78,20 +77,20 @@ fi
 
 [[ "${ANNOTATIONS_ONLY}" == "--annotations-only" ]] && { echo "Done."; exit 0; }
 
-# ── Check if frames already extracted ──────────────────────────────────────
+# Check if frames already extracted
 VIDEO_COUNT=$(find "${FRAMES_DIR}" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | wc -l)
 if [[ ${VIDEO_COUNT} -eq 1000 && "${FORCE}" != "--force" ]]; then
     echo "[2] Frames already extracted (${VIDEO_COUNT} videos). Done."
     exit 0
 fi
 
-# ── Check if ffmpeg is available ──────────────────────────────────────────
+# Check if ffmpeg is available
 if ! command -v ffmpeg &> /dev/null; then
     echo "[2] ERROR: ffmpeg not found. Install with: conda install ffmpeg or apt-get install ffmpeg"
     exit 1
 fi
 
-# ── Download both parts first ──────────────────────────────────────────────
+# Download both parts first
 echo "[2] Downloading/checking video zips..."
 for PART in part1 part2; do
     ZIP="${RAW_DIR}/vidvrd-videos-${PART}.zip"
@@ -104,7 +103,7 @@ for PART in part1 part2; do
     fi
 done
 
-# ── Extract both parts ─────────────────────────────────────────────────────
+# Extract both parts
 echo "[2] Extracting video zips..."
 TMPVID="${RAW_DIR}/videos_tmp"
 mkdir -p "${TMPVID}"
@@ -116,7 +115,7 @@ for PART in part1 part2; do
     fi
 done
 
-# ── Extract frames from all videos ─────────────────────────────────────────
+# Extract frames from all videos
 FAILED_LOG="${RAW_DIR}/failed_videos.txt"
 > "${FAILED_LOG}"
 
@@ -152,7 +151,7 @@ extract_one() {
               -vsync vfr -frame_pts true -q:v 2 \
               "${STAGE_OUT}/%06d.jpg" -loglevel error 2>/dev/null; then
         # Move from local fast NVMe to final FRAMES_DIR (one mv per video,
-        # not per jpg → minimises Lustre metadata ops).
+        # not per jpg -> minimises Lustre metadata ops).
         mv "${STAGE_OUT}" "${OUT}"
         echo "  [done] ${VID_ID}"
     else

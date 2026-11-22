@@ -6,16 +6,16 @@ whose latents are perfect by construction: the evaluation has two halves
 that a single number cannot separate, and when `mse_ratio` comes back bad we
 cannot tell whether FOSAE's relations are poor or whether a classical
 planner simply cannot do frame interpolation from a binary state at all.
-Discretising the annotated bounding boxes losslessly -- no learning, no
-reconstruction error beyond the quantisation step -- answers the second half
+Discretising the annotated bounding boxes losslessly (no learning, no
+reconstruction error beyond the quantisation step) answers the second half
 on its own: anything the planner fails to do on these latents, it would
 also fail to do on a perfect model. The resulting `mse_ratio` is the
-**ceiling**: every trained model is measured against it rather than
+ceiling: every trained model is measured against it rather than
 against zero.
 
 The encoding is deliberately the same shape the real decoder emits. In
 `model/latents/decode.py` the bbox block of a FOSAE feature vector is four
-one-hot runs — x1 over X bins, y1 over Y bins, then x2 and y2 — with
+one-hot runs (x1 over X bins, y1 over Y bins, then x2 and y2) with
 X, Y = PICSIZE // 5, i.e. 60 and 40 on the 200x300 canvas. This module
 writes exactly that, so the oracle built from it is an oracle *of the
 representation the model is actually trying to learn*, not of some easier
@@ -58,17 +58,17 @@ def quantise(values, n_bins, extent):
 def dequantise(idx, n_bins, extent):
     """Map bin indices back to pixels, exactly as `model/latents/decode.py` does.
 
-    The real decoder takes the bin's **left edge**::
+    The real decoder takes the bin's left edge::
 
-        x1 = np.argmax(x1_oh, axis=-1) * (canvas_w / X)     # decode.py:79
+        x1 = np.argmax(x1_oh, axis=-1) * (canvas_w / X)     # decode.py:58
 
     This used to return the bin *centre*, `(idx + 0.5) * extent / n_bins`.
-    That is the better estimator in isolation — it is the minimum-error
-    dequantiser — but it is not what any trained model's decoder emits, and
+    That is the better estimator in isolation: it is the minimum-error
+    dequantiser, but it is not what any trained model's decoder emits, and
     the oracle exists to be the ceiling those models are measured against.
-    The gap was not small: measured 2026-08-30 on 200 random two-object
-    frames, the floor was **8.37 under bin centres and 34.11 under the
-    decoder's left edges**, a factor of 4.1. Every "the planner is at the
+    The gap is large: on 200 random two-object
+    frames, the floor was 8.37 under bin centres and 34.11 under the
+    decoder's left edges, a factor of 4.1. Every "the planner is at the
     floor" statement was therefore comparing against a floor no trained model
     could reach, for a reason unrelated to learning.
     """
@@ -82,9 +82,9 @@ def _code_width(n_bins):
     `boxes_to_latents` writes `idx + 1`, so that bin 0 is not the all-zero
     word and stays distinguishable from an absent slot. The field therefore
     has to hold `n_bins`, not `n_bins - 1`, and sizing it for `n_bins` alone
-    overflowed at every power of two. Measured 2026-08-30: at `bins=8` a box
+    overflowed at every power of two: at `bins=8` a box
     in the top bin drove all four runs to zero, the object block went
-    all-zero, and `latents_to_boxes` read the object as **absent** — the
+    all-zero, and `latents_to_boxes` read the object as absent, the
     oracle deleted an object that was there. At `bins=32` the box inverted,
     with `x2` decoding to 4.7 px instead of 296.
     """
@@ -96,7 +96,7 @@ def bits_per_object(bins_x, bins_y, encoding="onehot"):
 
     `onehot` matches `model/latents/decode.py`: four runs, x1 | y1 | x2 | y2, one bit
     per bin. `binary` writes each bin index as a plain binary number, which is
-    far narrower and — measured in `EVAL.md` — far better behaved as an action
+    far narrower and far better behaved as an action
     model: one-hot gives "move one bin" a different effect at all 31 start
     positions, binary gives it 5.
     """
@@ -114,8 +114,8 @@ def boxes_to_latents(boxes, bins_x=DEFAULT_BINS_X, bins_y=DEFAULT_BINS_Y,
     Each object contributes four one-hot runs laid out x1 | y1 | x2 | y2,
     matching `model/latents/decode.py`.
 
-    A padded slot — an all-zero box, which is how the loaders mark "no
-    object here" — encodes to an all-zero block rather than to bin 0 of
+    A padded slot (an all-zero box, which is how the loaders mark "no
+    object here") encodes to an all-zero block rather than to bin 0 of
     every coordinate. Otherwise the oracle would invent an object in the
     top-left corner of every frame and the planner would have to move it.
     """
@@ -162,7 +162,7 @@ def latents_to_boxes(latents, n_objs, bins_x=DEFAULT_BINS_X,
     """Decode binary latents back to (N, num_objs, 4) pixel boxes.
 
     argmax per run, exactly as `model/latents/decode.py` does, so a run with no
-    bit set decodes to bin 0 — and an all-zero object block therefore comes
+    bit set decodes to bin 0, and an all-zero object block therefore comes
     back as an all-zero box, round-tripping the padding.
     """
     latents = np.asarray(latents)
@@ -214,20 +214,20 @@ def round_trip_error(boxes, bins_x=DEFAULT_BINS_X, bins_y=DEFAULT_BINS_Y,
     next to the planner's error: if the two are close, the planner is doing
     as well as this representation permits.
 
-    Averaged over **present** object-frames only, which is the denominator
+    Averaged over present object-frames only, which is the denominator
     `bbox_mse` uses. Averaging over padding slots too made the two numbers
     incomparable while the docstring invited exactly that comparison: with
     `--max-objects 3` and one real object, the printed floor was a third of
     the truth (8.11 became 2.70).
 
-    **The caller chooses the frames, and the choice is not cosmetic.** This
+    The caller chooses the frames, and the choice is not cosmetic. This
     averages over whatever is handed to it, so a floor taken over one window's
     intermediate frames and a floor taken over a whole clip are different
     numbers, and any ratio built on them is a different number too. Both are
     in circulation: `planner/harness.py` takes the window, while the paired
-    figure of 2026-08-31 took the whole clip and reused that one value for
+    figure took the whole clip and reused that one value for
     every window of the clip. Measured over 19 VidVRD clips at window 16, the
-    median oracle ratio is **1.70 per window against 1.56 per clip** — the same
+    median oracle ratio is 1.70 per window against 1.56 per clip: the same
     runs, the same code here, a 9% gap from the frame set alone. Whichever is
     meant has to be said out loud; `planner/p1_floor.py` writes both,
     under names that cannot be mistaken for each other.
@@ -250,12 +250,12 @@ def load_canvas_scaler():
 
     `model/loaders/labeled_objects.py` needs only os, json, numpy and PIL, but
     importing it through the package runs `model/loaders/__init__.py`, which
-    pulls in TensorFlow. That blocks every environment without the training stack —
+    pulls in TensorFlow. That blocks every environment without the training stack:
     including the one this module's own docstring promises to work in.
 
     So the package import is tried first, and on failure the module is loaded
-    directly from its file. Either way the **same function** is imported, never
-    copied, which SPEC V5 requires: the canvas geometry must have one
+    directly from its file. Either way the same function is imported, never
+    copied, because the canvas geometry must have one
     definition.
     """
     try:
@@ -294,7 +294,7 @@ def boxes_from_something_else_frames(frames, width, height, num_objs=3):
     Something-Else adds per-frame boxes to Something-Something v2: 180,049
     videos, 8.18M annotated frames, MIT licensed, and every clip an instance of
     a named action (`DATASETS_CONSIDERED.md`). Each label carries `box2d` with
-    `x1, y1, x2, y2` and a `standard_category` that is a **per-video slot id** —
+    `x1, y1, x2, y2` and a `standard_category` that is a per-video slot id:
     `0000`, `0001`, `hand`.
 
     Columns are ordered by that slot id, not by list position. The order inside
@@ -372,8 +372,8 @@ def boxes_from_something_else(path, video_id=None, num_objs=3,
 def ag_runs_within(frames, max_gap):
     """Maximal runs of frame numbers whose consecutive gaps are <= max_gap.
 
-    `tools/video/screen_actiongenome.py` (archived, see `workbench/ARCHIVE.md`)
-    had a near-twin returning run *lengths*, for the dataset screen. This one
+    An older Action Genome screen had a
+    near-twin returning run *lengths*, for the dataset screen. This one
     returns the frames themselves, which the loader needs. They stay separate
     on purpose: this module imports nothing beyond numpy so it runs on the
     cluster's Python 3.6 venv, while the screen reads the dataset through pickle.
@@ -396,15 +396,15 @@ def boxes_from_actiongenome_clip(objects_by_frame, person_by_frame,
 
     Action Genome annotates a fraction of frames, so a clip is usable only
     where its annotated frames sit close enough together to read as
-    consecutive states. The **longest run** within `max_gap` is taken and the
+    consecutive states. The longest run within `max_gap` is taken and the
     rest of the clip is discarded, which is why the dataset yields 553 usable
     clips rather than either 9,601 or none.
 
-    **The person goes in the last slot**, for the same reason Something-Else
+    The person goes in the last slot, for the same reason Something-Else
     puts the hand last: the actor appears in nearly every frame, so keeping it
     at the end leaves the object slots stable as `num_objs` varies.
 
-    **The two annotation files use different box conventions.** Object records
+    The two annotation files use different box conventions. Object records
     are `xywh`; person records are `xyxy`, and say so in their `bbox_mode`.
     Measured on 7,841 records: 100% are consistent with `xywh` and only 19%
     with `xyxy`, so reading the objects as corner pairs would compress every
@@ -415,7 +415,7 @@ def boxes_from_actiongenome_clip(objects_by_frame, person_by_frame,
     frame, so they share it.
 
     A slot absent from a frame stays all-zero, which the metrics read as "not in
-    this frame" rather than "at the origin" (`SPEC.md` V30).
+    this frame" rather than "at the origin".
 
     Returns (boxes, meta) with boxes shaped (n_frames, num_objs, 4).
     """
@@ -478,7 +478,7 @@ def boxes_from_vidvrd(ann_path, num_objs=3, fill=True):
     cluster. Only the annotation JSON is read.
 
     The canvas scaling comes from `puzzle_labeled_objects` rather than being
-    copied here (SPEC V5). That import pulls the latplan package chain, so
+    copied here. That import pulls the latplan package chain, so
     this one function needs the project environment even though the rest of
     the module needs only numpy.
 
@@ -503,7 +503,7 @@ def boxes_from_vidvrd(ann_path, num_objs=3, fill=True):
     # This used to sort by box area per frame and call that "stable frame to
     # frame". It is not. When two objects' areas cross, their slots swap, and
     # the oracle's own docstring calls these latents "perfect by
-    # construction". Measured 2026-08-30 on a synthetic pair: two objects held
+    # construction". A synthetic pair shows it: two objects held
     # at fixed positions, one shrinking past the other, produced slot 0
     # teleporting from x=0 to x=75 at the crossing frame. A newly-appearing
     # larger object could also evict an existing track from the clip
@@ -511,7 +511,7 @@ def boxes_from_vidvrd(ann_path, num_objs=3, fill=True):
     # inflate the baseline.
     #
     # Which tracks get the slots is decided once, over the whole clip, by
-    # total annotated area — so the choice is still "the most prominent
+    # total annotated area, so the choice is still "the most prominent
     # objects", but it no longer changes from frame to frame.
     def area(o):
         b = o["bbox"]

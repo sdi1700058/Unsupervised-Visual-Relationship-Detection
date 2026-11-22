@@ -145,8 +145,7 @@ def summary(results_by_source):
     """The found, valid and optimal shares by rule, setup, planner and source.
 
     The source named `oracle` gives the optimal lengths. A task whose start
-    equals its goal in a source counts apart, not as found, valid or optimal
-    (DECISIONS 2026-11-15).
+    equals its goal in a source counts apart, not as found, valid or optimal.
     """
     oracle = results_by_source.get("oracle", {"records": []})["records"]
     lengths = oracle_lengths(oracle)

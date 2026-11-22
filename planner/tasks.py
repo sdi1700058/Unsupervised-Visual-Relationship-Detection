@@ -6,7 +6,7 @@ The special rules take the pairs that the labels or the true relations give.
 Each rule and each k keeps at most `PER_RULE` tasks, drawn with a seed.
 A task file holds the tasks of one dataset, and every source reads it. Its
 general tasks need different ground-truth latents (the oracle export), so
-that the truth changes in each task (the author, 2026-11-15). S5 and S6 on
+that the truth changes in each task. S5 and S6 on
 HA-ViD and KIT need whole-take files that do not exist, so this module does
 not make them::
 
@@ -88,7 +88,7 @@ def whole_clip_tasks(rule, frame_ids, clips):
 
 def anchor_tasks(rule, frame_ids, docs, clips):
     """S1: the first and the last frame where each object of the clip has a
-    box (THESIS-MODEL A'.2)."""
+    box."""
     rows = clip_rows(frame_ids)
     out = []
     for clip in clips:
@@ -102,7 +102,7 @@ def anchor_tasks(rule, frame_ids, docs, clips):
 
 
 def relation_tasks(rule, frame_ids, docs, clips, segment=False):
-    """S4 or S8 of THESIS-MODEL A'.2.
+    """Task S4 or S8.
 
     S4 (`segment=False`) pairs two boundary frames of the true relations
     whose true relation sets differ. S8 (`segment=True`) takes the first and

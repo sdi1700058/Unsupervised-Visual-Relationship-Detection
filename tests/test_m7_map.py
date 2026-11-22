@@ -4,8 +4,7 @@
 Every number below is known by construction or worked out by hand from the
 published rule, never copied from a run of the code under test. A metric
 checked against its own output is not checked at all, and a mAP that is not
-the field's mAP invites a false comparison with the ladder in
-`RELATED_WORK.md` section B.
+the field's mAP invites a false comparison with the published ladder.
 
 Two of the tests compare the vectorised `viou` against a slow, literal
 transcription of the reference loop, on random trajectories. That is the test
@@ -36,7 +35,7 @@ from metrics.m7_map import (          # noqa: E402
     result_svg, tubelets, viou, voc_ap)
 
 
-# ---------------------------------------------------------------- fixtures
+# fixtures
 
 def _doc(video_id="TEST_0001", n_frames=10):
     """A two-object clip whose boxes never move, so every volume is exact."""
@@ -111,7 +110,7 @@ def _reference_viou(traj_1, duration_1, traj_2, duration_2):
     return float(v_overlap) / (v1 + v2 - v_overlap)
 
 
-# ------------------------------------------------------------- box overlap
+# box overlap
 
 class TestBboxIou(unittest.TestCase):
 
@@ -171,7 +170,7 @@ class TestViou(unittest.TestCase):
         return (x, y, x + rng.randrange(1, 20), y + rng.randrange(1, 20))
 
 
-# --------------------------------------------------------------- VOC AP
+# VOC AP
 
 class TestVocAp(unittest.TestCase):
 
@@ -189,7 +188,7 @@ class TestVocAp(unittest.TestCase):
         self.assertAlmostEqual(voc_ap([], []), 0.0)
 
 
-# ------------------------------------------------------- ground truth load
+# ground truth load
 
 class TestRelationInstances(unittest.TestCase):
 
@@ -220,7 +219,7 @@ class TestRelationInstances(unittest.TestCase):
         self.assertEqual(len(tubs[0]["traj"]), 10)
 
 
-# ------------------------------------------------------- detection scoring
+# detection scoring
 
 def _pred(triplet, duration, sub, obj, score):
     n = duration[1] - duration[0]
@@ -311,7 +310,7 @@ class TestTaggingScores(unittest.TestCase):
         self.assertAlmostEqual(prec[0], 1.0)
 
 
-# ------------------------------------------------------------ the protocol
+# the protocol
 
 class TestEvaluate(unittest.TestCase):
 
@@ -365,7 +364,7 @@ class TestEvaluate(unittest.TestCase):
         self.assertAlmostEqual(r["video_ap"]["a"], 1.0)
 
 
-# --------------------------------------------------------- the predictors
+# the predictors
 
 class TestFrequencyPredictor(unittest.TestCase):
 
@@ -486,7 +485,7 @@ class TestDeadExports(unittest.TestCase):
 class TestRidgeAccumulator(unittest.TestCase):
 
     def test_it_matches_the_M1_probe_fitted_in_one_block(self):
-        # M7's probe condition must score the SAME probe M1 reports, or the
+        # M7's probe condition must score the same probe M1 reports, or the
         # two metrics are measuring different models and neither explains the
         # other. The accumulator exists only because stacking every clip's
         # rows needs about two gigabytes on VidOR.
@@ -506,7 +505,7 @@ class TestRidgeAccumulator(unittest.TestCase):
         np.testing.assert_allclose(got, want, rtol=1e-8, atol=1e-8)
 
 
-# ------------------------------------------------------------- the figures
+# the figures
 
 class TestFigures(unittest.TestCase):
 
@@ -544,7 +543,7 @@ class TestFigures(unittest.TestCase):
             xml.dom.minidom.parse(p)
 
 
-# ---------------------------------------------------------------- the CLI
+# the CLI
 
 class TestCommandLine(unittest.TestCase):
 

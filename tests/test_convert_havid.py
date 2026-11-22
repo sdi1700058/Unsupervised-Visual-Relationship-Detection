@@ -1,8 +1,8 @@
 """HA-ViD into the VidVRD format the training builder reads.
 
-Plan `notes/plans/2026-10-03-train-the-rungs.md` (archived, see workbench/ARCHIVE.md) step 1.3a. HA-ViD's object
-detection release is COCO, one file per split, read on 2026-10-03 from the
-val file: images named `frame_NNNNNN.PNG` numbered across every video of the
+HA-ViD's object
+detection release is COCO, one file per split, as the val file shows: images
+named `frame_NNNNNN.PNG` numbered across every video of the
 split in the order of `ObjectDetection_data_video_info.csv`, every frame of
 a boxed video present (18,405 images for 18,405 frames), 1280 by 720, `bbox`
 as x, y, width, height, and `attributes.track_id` restarting in each video.
@@ -125,8 +125,7 @@ def _role_boxes():
 
 
 class Roles(unittest.TestCase):
-    """Role-based slot selection. Plan notes/plans/2026-10-05-dataset-fixes.md (archived, see workbench/ARCHIVE.md)
-    F4, decided by the author on 2026-10-05: the slots are the acting hand,
+    """Role-based slot selection, a choice of this project: the slots are the acting hand,
     the moved object and the target object, from the action labels. The
     codes and their objects are Figure 9 of `zheng2023`, p.17.
     """
@@ -180,7 +179,7 @@ class Roles(unittest.TestCase):
 class RelationInstances(unittest.TestCase):
     """This project's rule over HA-ViD's action codes, in the VidVRD field.
 
-    Plan notes/plans/2026-10-10-relations-and-boxes.md (archived, see workbench/ARCHIVE.md) A3. HA-ViD ships no
+    HA-ViD ships no
     relation. It labels each primitive task with a code such as `ibacb`,
     insert ball into cylinder base, and this project reads a key action with
     a target as a relation between the moved object and the target, true

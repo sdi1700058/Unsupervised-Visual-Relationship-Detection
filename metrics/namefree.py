@@ -123,7 +123,7 @@ def _scores(est, true):
 
 
 def frame_matching(docs, export, clips):
-    """The relation matching of the supervisors (2026-09-15) on each frame.
+    """The relation matching that the supervisors proposed, on each frame.
 
     A relation is a triple (p, subject track, object track), counted once.
     The flood turns on every predicate on every boxed pair. Each score is

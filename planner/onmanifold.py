@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """Plan without leaving the support, to test whether that is what breaks H14.
 
-**The claim under test.** H14 measured that a trained FOSAE plans badly
+H14 measured that a trained FOSAE plans badly
 (`mse_ratio` 3.16 against the oracle's 0.086) while its latent geometry is
 nearly as good as the oracle's, and that the one thing that differs is
 `decode_fallbacks`: 5.5 states per window are latents the encoder never
-emitted, against the oracle's 0.0. `RELATED_WORK.md` O1 names the phenomenon —
-leaving the support of the data.
+emitted, against the oracle's 0.0. The literature calls this leaving the
+support of the data.
 
-That is a **correlation**. This turns it into an ablation.
+That is a correlation. This turns it into an ablation.
 
 The ordinary planner composes mined XOR deltas and may land anywhere in
-`2^n_bits`. This one searches a graph whose **nodes are only latents the
-encoder actually produced** and whose **edges are only transitions actually
-observed**, so a plan cannot leave the support by construction and no decode
+`2^n_bits`. This one searches a graph whose nodes are only latents the
+encoder actually produced and whose edges are only transitions actually
+observed, so a plan cannot leave the support by construction and no decode
 can fall back.
 
 Same model, same windows, same scoring. The difference between the two is
@@ -25,7 +25,6 @@ attributable to leaving the support and to nothing else.
 Reading the result
 ------------------
 
-===========================  =============================================
 error drops a lot           Leaving the support is the cause. The
                             representation is usable and the SEARCH needs
                             constraining, which is a much cheaper fix than
@@ -33,7 +32,6 @@ error drops a lot           Leaving the support is the cause. The
 error barely moves          Leaving the support is a symptom. The latents
                             themselves do not carry a plannable structure,
                             and no search discipline rescues them.
-===========================  =============================================
 
 Both readings are written down before the run, and both are informative.
 
@@ -85,7 +83,7 @@ def shortest_observed_path(latents, init_idx, goal_idx, max_length=None):
 
     Breadth-first over the observed transition graph, so the plan is the
     shortest sequence of *real* transitions connecting the two states. Returns
-    a list of latents, or None when no observed route exists — which is itself
+    a list of latents, or None when no observed route exists, which is itself
     a finding rather than a failure.
     """
     z = np.asarray(latents, dtype=np.int8)
@@ -136,7 +134,7 @@ def main(argv=None):
     dec = np.asarray(d["decoded_boxes"], dtype=np.float64)
 
     # Decode by exact lookup only. Every planned state is observed, so this
-    # cannot fall back -- which is the entire point of the experiment.
+    # cannot fall back, which is the entire point of the experiment.
     lookup = {}
     for i, row in enumerate(z):
         lookup.setdefault(row.tobytes(), i)

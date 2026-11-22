@@ -4,7 +4,7 @@
 `mse_ratio` compares the planner against linear interpolation between the two
 endpoint frames. Below a certain window that comparison is unwinnable for any
 model, because discretising the boxes into the decoder's bbox bins costs more
-error than the straight line does. `EVAL.md §4.2` derives it; this measures
+error than the straight line does. This module measures
 where the crossover actually falls, across many clips rather than one.
 
 Two clips are an anecdote. This reports a distribution, so the thesis can say
@@ -14,8 +14,8 @@ what window VidVRD needs rather than what one dog video needed.
     python3 planner/window_survey.py --limit 100 --max-objects 5
     python3 planner/window_survey.py --csv eval/datasets/clips/window_survey.csv
 
-Reads annotation JSON only — no extracted frames, no keras, no cluster. The
-canvas scaling comes from `puzzle_labeled_objects` (SPEC V5), so this needs the
+Reads annotation JSON only: no extracted frames, no keras, no cluster. The
+canvas scaling comes from `puzzle_labeled_objects`, so this needs the
 project environment.
 """
 
@@ -41,9 +41,9 @@ WINDOWS = (2, 4, 6, 8, 10, 12, 16, 20, 24, 32)
 def survey_clip(path, num_objs, bins_x, bins_y, windows=WINDOWS, fill=False):
     """Return per-clip statistics, or None when the clip is too short.
 
-    `fill` defaults to **False**, and that is a correction rather than a
-    preference. Until 2026-08-30 this ran with `fill=True`, so it measured
-    `EVAL.md` 4.2's criterion on frames the loader had invented -- carrying the
+    `fill` defaults to False, and that is a correction rather than a
+    preference. With `fill=True` it measures the criterion on frames
+    that the loader invents: carrying the
     last box forward through every unannotated gap. `screen_vidvrd.
     window_crossover` computes the same criterion absence-aware, so the two
     disagreed by construction and the thesis had two definitions of its own
@@ -53,11 +53,11 @@ def survey_clip(path, num_objs, bins_x, bins_y, windows=WINDOWS, fill=False):
     Pass `fill=True` only to reproduce a pre-correction number, never to
     produce a new one.
 
-    **Two floors, two names.** `clip_floor` is the quantisation error over the
+    Two floors, two names. `clip_floor` is the quantisation error over the
     whole clip and every annotated object; the ratios in `per_window` divide by
     each window's own floor, computed on the frames and objects that window
     actually scores. They are different numbers and neither substitutes for the
-    other -- `oracle.round_trip_error` says so at length.
+    other: `oracle.round_trip_error` says so at length.
     """
     boxes, meta = boxes_from_vidvrd(path, num_objs=num_objs, fill=fill)
     n = len(boxes)
@@ -75,7 +75,7 @@ def survey_clip(path, num_objs, bins_x, bins_y, windows=WINDOWS, fill=False):
     # count. `duplicate_frac` below can be lowered by finer bins; these cannot,
     # because they measure whether the objects moved at all. Measured on
     # 00005005: 56% static even at one bin per pixel, and one of three slots
-    # empty for the whole clip. See DATASETS.md.
+    # empty for the whole clip.
     moving = moving_gt_steps(boxes)
     static_frac = 1.0 - moving / float(max(n - 1, 1))
     areas = (np.clip(boxes[..., 2] - boxes[..., 0], 0, None)
@@ -95,9 +95,9 @@ def survey_clip(path, num_objs, bins_x, bins_y, windows=WINDOWS, fill=False):
             # of it, exactly as `screen_vidvrd.window_crossover` requires. A
             # zero box is absence, not a box at the origin, and scoring it as
             # position drags a straight line to the corner of the canvas and
-            # inflates the baseline -- which flatters the ratio. Measured on
+            # inflates the baseline, which flatters the ratio. Measured on
             # real data: zero-padding makes a clip look 3.5x more winnable
-            # than it is (SPEC V30).
+            # than it is.
             span = list(range(start, start + w + 1))
             present = (np.abs(boxes[span]).sum(axis=-1) > 0).all(axis=0)
             if not present.any():
@@ -110,16 +110,13 @@ def survey_clip(path, num_objs, bins_x, bins_y, windows=WINDOWS, fill=False):
             e = base - scored
             mse = float((e * e).sum(axis=-1).mean())
 
-            # The floor is taken on **exactly** the boxes the baseline was
+            # The floor is taken on exactly the boxes the baseline was
             # taken on: this window's intermediate frames, and only the
             # objects present through the whole window.
             #
-            # Until 2026-09-07 the clip-wide `clip_floor` above went here
-            # instead, so numerator and denominator described different frames
-            # AND different objects -- the mistake
-            # `oracle.round_trip_error`'s docstring names by date. Measured
-            # over 40 VidVRD clips at window 8 before the change, the two
-            # recipes differ by a median 7.0% and up to 36.5% on the ratio.
+            # The clip-wide `clip_floor` above does not belong here: with it,
+            # numerator and denominator describe different frames and different
+            # objects.
             win_floor = round_trip_error(scored, bins_x, bins_y)
             if mse > 0 and win_floor is not None:
                 ratios.append(win_floor / mse)

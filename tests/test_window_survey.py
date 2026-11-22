@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """The crossover criterion must have ONE definition, not two.
 
-`EVAL.md` 4.2's criterion is computed in two places: `screen_vidvrd.
+The window crossover criterion is computed in two places: `screen_vidvrd.
 window_crossover`, which selects clips, and `window_survey.survey_clip`, which
-sweeps window sizes across the dataset. The 2026-08-30 review found they
-disagreed by construction -- the survey ran with `fill=True`, so it measured
+sweeps window sizes across the dataset. They can disagree by construction: the
+survey ran with `fill=True`, so it measured
 the criterion on frames the loader had invented, while the screen was
 absence-aware.
 
 A criterion the thesis quotes must not depend on which tool computed it.
 
-The 2026-09-07 review found the second half of the same defect: the survey
-divided a **clip-wide** quantisation floor by a **per-window** baseline, so the
+The second half of the same defect: the survey
+divided a clip-wide quantisation floor by a per-window baseline, so the
 two sides of the ratio were never measured on the same frames or the same
 objects. `oracle.round_trip_error`'s docstring names that exact mistake.
 `TestTheFloorMatchesTheBaselinesFrames` pins the correction.
@@ -120,7 +120,7 @@ class TestSurveyDoesNotFabricate(unittest.TestCase):
                          round(filled["clip_floor"], 6))
 
     def test_absent_objects_do_not_enter_the_baseline(self):
-        """A zero box is not a box at the origin (SPEC V30)."""
+        """A zero box is not a box at the origin."""
         from planner.window_survey import survey_clip
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -139,14 +139,14 @@ class TestSurveyDoesNotFabricate(unittest.TestCase):
 class TestTheFloorMatchesTheBaselinesFrames(unittest.TestCase):
     """`floor / mse` must have one frame set and one object set on both sides.
 
-    Until 2026-09-07 `survey_clip` computed the floor once over the whole clip
+    The old `survey_clip` computed the floor once over the whole clip
     and every object slot, then divided it by a baseline measured on one
     window's *intermediate* frames and only the objects present throughout that
     window. Two different populations, one ratio.
 
     The clip below separates them by construction, and the separation is the
     ordinary case rather than a contrivance: two of the three objects blink out
-    for a single frame, so neither can be scored in the window -- yet under the
+    for a single frame, so neither can be scored in the window, yet under the
     old code both were still paying into the floor that the window's verdict
     was read from. All coordinates are chosen against the decoder's 5 px bins,
     so the two floors are exact rather than approximate.
@@ -218,7 +218,7 @@ class TestTheFloorMatchesTheBaselinesFrames(unittest.TestCase):
         self.assertGreater(mse, 0.0)
         self.assertGreater(clip_floor, 10 * window_floor)
         # And they fall on opposite sides of the verdict, so a survey using the
-        # wrong one does not merely report a wrong number -- it excludes a clip
+        # wrong one does not merely report a wrong number: it excludes a clip
         # that is winnable.
         self.assertGreater(clip_floor / mse, 1.0)
         self.assertLess(window_floor / mse, 1.0)
@@ -238,7 +238,7 @@ class TestTheFloorMatchesTheBaselinesFrames(unittest.TestCase):
         self.assertNotAlmostEqual(ratio, clip_floor / mse, places=3)
 
     def test_the_crossover_follows_the_windows_own_floor(self):
-        """The number that reaches SPEC V17 is the crossover, so pin it too."""
+        """The number that the report uses is the crossover, so pin it too."""
         from planner.window_survey import survey_clip
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -281,7 +281,7 @@ class TestTheFloorMatchesTheBaselinesFrames(unittest.TestCase):
 
 @unittest.skipUnless(_has_pillow(), "needs pillow (present in .venv-local)")
 class TestOneCriterionTwoTools(unittest.TestCase):
-    """The cross-check the review asked for."""
+    """A cross-check of the two tools."""
 
     def _per_object(self, doc):
         per = {}
@@ -310,7 +310,7 @@ class TestOneCriterionTwoTools(unittest.TestCase):
         self.assertIsNotNone(ratio)
 
         # Same criterion, different tools and coordinate spaces. They must at
-        # minimum return the SAME VERDICT; the exact ratios differ because the
+        # minimum return the same verdict. The exact ratios differ because the
         # screen works in the video's own pixels and the survey on the canvas.
         self.assertEqual(screen < 1.0, ratio < 1.0,
                          "screen says winnable=%s, survey says winnable=%s "

@@ -1,8 +1,8 @@
-"""NPZ cache helpers per SPEC §I6 / §V7-V9.
+"""NPZ cache helpers.
 
 Cache key = (modality, dataset, category, fps, num_objs, patch_size, fill).
 Cache root = data/npz/<modality>/<dataset>/<category>-<fps>fps[-mo<n>][-p<s>][-fill].npz.
-Per-category only (V9) — all-cat npz NOT cached.
+Per-category only: an all-category npz is not cached.
 
 The last three key parts matter because they change the shape or the
 content of the cached arrays. A cache keyed on category and fps alone
@@ -20,7 +20,7 @@ def npz_cache_path(modality, dataset, category, fps,
                    num_objs=None, patch_size=None, fill_annotations=False):
     """Return absolute path for the per-category video cache file.
 
-    Returns None when caching is disabled for this key (V9: all-cat → None,
+    Returns None when caching is disabled for this key (all categories -> None,
     and likewise for a multi-category bake, which is not a single key).
 
     num_objs, patch_size and fill_annotations join the key because each one
@@ -56,7 +56,7 @@ def load_cached(path):
 
 
 def save_cache(path, images, bboxes, names, frame_ids, meta):
-    """Persist cached arrays + meta json blob (V8: raw arrays only, no one-hot)."""
+    """Persist cached arrays + meta json blob (raw arrays only, no one-hot)."""
     if path is None:
         return
     import numpy as np

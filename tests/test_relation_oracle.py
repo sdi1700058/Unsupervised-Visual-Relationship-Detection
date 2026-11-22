@@ -1,6 +1,6 @@
 """The ceiling for the thesis question: perfect relations, fed to a planner.
 
-**Why this exists, and why the other oracle is not it.** `oracle.py` builds a
+Why this exists, and why the other oracle is not it. `oracle.py` builds a
 planner state from ground-truth *boxes*. That answers "can a classical planner
 do frame interpolation from a binary state at all", which is a ceiling on the
 planner. It says nothing about relations, and the thesis asks whether FOSAE's
@@ -10,7 +10,7 @@ Ground-truth relations were never fed to a planner anywhere in this project.
 `relation_instances` was read by exactly two files, `compositional.py` and
 `m7_map.py`, and both are scorers.
 
-An oracle is a **source of state**, not a metric. This one is a drop-in
+An oracle is a source of state, not a metric. This one is a drop-in
 replacement for the FOSAE latent, built from the annotations, so every existing
 method can run on it unchanged. If a planner cannot use perfect relations, no
 amount of training would have helped.
@@ -20,7 +20,7 @@ The VidVRD annotation gives, per relation:
     {"subject_tid": 0, "predicate": "stand_behind", "object_tid": 1,
      "begin_fid": 0, "end_fid": 30}
 
-Verified against the data: `end_fid` is **exclusive**, and never exceeds the
+Verified against the data: `end_fid` is exclusive, and never exceeds the
 trajectory length. Relations are annotated in 30-frame segments.
 """
 
@@ -158,10 +158,10 @@ class TestSlotsAreStable(unittest.TestCase):
         """The bake decides which object FOSAE sees in slot i, so the truth
         side has to use its key and not another.
 
-        Written 2026-09-07 at 11:45, 55 minutes after the bake's key at
-        10:50, with the two sort terms the other way round. Four places in
+        Written with the two sort terms the other way round from the bake's
+        key. Four places in
         this repository order slots and the other three put total area
-        first. Measured 2026-10-11: the two keys gave a different slot map
+        first. The two keys gave a different slot map
         on 62 per cent of the KIT role clips, 45 of Something-Else, 16 of
         HA-ViD and 2 of VidVRD.
         """

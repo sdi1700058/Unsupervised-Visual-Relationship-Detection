@@ -1,15 +1,14 @@
 """Tests for tools/datasets/pddl_domain.py.
 
-WHY PROPERTIES AND NOT GOLDEN NUMBERS. The real domain file is data and not
+These tests check properties, not golden numbers. The real domain file is data and not
 code, so an assertion of 174 actions would fail on a machine without it.
 These pin the reading of PDDL the conversion depends on: that arity decides
 what counts as a relation between two objects, that a static property is
 never a transition, and that a flip needs the effect and the precondition to
 disagree.
 
-Moved here from `workbench/tools/planner/tests/` (now `workbench/scripts/tests/`)
-on 2026-10-11 with the code
-they cover, because the converter is public and may not import `workbench`.
+These tests sit in the public tree with the code they cover, because the
+converter is public and may not import `workbench`.
 """
 
 import os
@@ -157,7 +156,7 @@ class Flips(unittest.TestCase):
 class TemplateIds(unittest.TestCase):
     """Which SSv2 template ids the training clips may come from.
 
-    Added 2026-10-03 for plan train-the-rungs step 1.2b. The published domain
+    The published domain
     writes `; <id> <template>` above each action, and `<id>` is the template's
     id in SSv2's labels.json, so a clip whose template's action moves a
     two-object predicate can be chosen by id.
@@ -202,7 +201,7 @@ if __name__ == "__main__":
 
 class BinaryArgs(unittest.TestCase):
     """The argument pairs a flipped predicate is used with, so the converter
-    knows which tracks the relation joins. Added 2026-10-11, plan A2."""
+    knows which tracks the relation joins."""
 
     def setUp(self):
         self.path = _domain_file()
@@ -229,7 +228,7 @@ class BinaryArgs(unittest.TestCase):
 
 
 class CommentsAndBoundaries(unittest.TestCase):
-    """Two defects an adversary found on 2026-10-11, both in the real
+    """Two defects, both in the real
     domain. `twentybn_domain.pddl:997` holds `; (attached ?a ?b)`, a line
     its own author disabled, and reading it as true put a relation that
     does not exist into 5 of the 234 training clips. And the last action of

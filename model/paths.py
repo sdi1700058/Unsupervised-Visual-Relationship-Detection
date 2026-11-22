@@ -1,10 +1,10 @@
 """Shared path utilities for the FOSAE project.
 
 Composes the canonical hierarchical output directory consumed by
-model/train/strips.py and workbench/scripts/train/submit.sh (single source of truth — see SPEC §C15, §V13).
+model/train/strips.py and the training job scripts (one source of truth).
 
 Layout: ``out/<domain>/<category>/<run_tag>/`` (labeled_objects is 2-tier:
-``out/labeled_objects/<run_tag>/`` — no category).
+``out/labeled_objects/<run_tag>/``: no category).
 """
 
 import os
@@ -15,7 +15,7 @@ import hashlib
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(PROJECT_ROOT, "data")
 # OUT_DIR is env-overridable so concurrent runs can use separate output trees
-# (each gets its own out/grid_search.log — the tuning log is shared otherwise
+# (each gets its own out/grid_search.log: the tuning log is shared otherwise
 # and a single logged trial + limit=1 makes later runs short-circuit training).
 OUT_DIR  = os.environ.get("OUT_DIR") or os.path.join(PROJECT_ROOT, "out")
 

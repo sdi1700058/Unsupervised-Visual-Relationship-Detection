@@ -5,8 +5,7 @@
 #   bash runs/experiments/M_evaluation_methods/run_local.sh eval/exports/H14-*.npz
 #
 # Runs locally, needs numpy and the standard library, takes about a minute.
-# Every step is memory-capped: an unbounded run crashed this workstation on
-# 2026-08-28.
+# Every step is memory-capped: an unbounded run can crash a workstation.
 #
 # Read `README.md` first. Both outcomes of each method are written down there
 # BEFORE the run, so a result cannot be reinterpreted after the fact.
@@ -51,7 +50,7 @@ done
 
 # Say how many matched. M1 and M2 skip on a count below two and three, and
 # their messages blame the number of clips; the other way to get a low count
-# is a stem that does not name a file in ANN_DIR at all -- which is what
+# is a stem that does not name a file in ANN_DIR at all, which is what
 # happens to VidOR exports, whose ids carry a subdirectory that
 # build_oracle_dataset.sh flattens to a dash. Same skip, different cause.
 echo "matched ${#ANNS[@]} annotation(s) under ${ANN_DIR} to ${#EXPORTS[@]} export(s)"

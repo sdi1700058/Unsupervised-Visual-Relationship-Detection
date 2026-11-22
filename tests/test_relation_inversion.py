@@ -2,8 +2,8 @@
 """A FOSAE bit must invert to (subject, object, predicate), not to (unit, predicate).
 
 The supervisors asked for relations as "a list of predicates with objects as
-arguments", in the meeting of 2026-09-15. Two arms of this project produce a
-bit, and until now only one of them could say which objects a bit is about.
+arguments". Two arms of this project produce a bit, and each must say
+which objects a bit is about.
 
 `planner/relation_oracle.py` writes `predicates` and `num_objs`, so an
 oracle bit inverts to (subject, object, predicate).
@@ -178,7 +178,7 @@ class TestRelationsOfState(unittest.TestCase):
 
 
 class TestTheCommand(unittest.TestCase):
-    """`show_relations.py` is the one command the DONE WHEN clause asks for.
+    """`show_relations.py` is the command that prints the relations.
 
     It reads an export and prints each state's relations as
     (subject, object, predicate). It needs numpy alone, so it runs anywhere
@@ -231,7 +231,7 @@ class TestTheCommand(unittest.TestCase):
     def test_an_export_without_bindings_is_refused_by_name(self):
         """The whole point is the missing key, so the message says which.
 
-        Every export written before 2026-09-21 lacks it, and a reader who
+        An older export lacks it, and a reader who
         meets one needs to know to re-export rather than to debug a metric.
         """
         path = self._export()

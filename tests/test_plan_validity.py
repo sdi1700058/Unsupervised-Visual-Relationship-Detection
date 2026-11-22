@@ -43,7 +43,7 @@ class TestMotionModel(unittest.TestCase):
         self.assertLess(slow["max_step"], fast["max_step"])
 
     def test_absent_frames_do_not_enter_the_motion_model(self):
-        """A present-to-absent step is not a displacement (SPEC V30)."""
+        """A present-to-absent step is not a displacement."""
         from planner.plan_validity import motion_model
 
         b = _walk(step=3.0, seed=2)
@@ -81,7 +81,7 @@ class TestValidity(unittest.TestCase):
 
         # One jump in a forty-step window is one bad step, so the right
         # assertion is that validity DROPS, not that it falls below some
-        # absolute line -- 39 of 40 clean is 0.975 and that is correct.
+        # absolute line: 39 of 40 clean is 0.975 and that is correct.
         bad = b[80:].copy()
         bad[5:, 0, 0] += 400.0              # jump across the canvas
         bad[5:, 0, 2] += 400.0
@@ -171,7 +171,7 @@ class TestDiscrimination(unittest.TestCase):
 class TestBoundCalibration(unittest.TestCase):
     """The default bound, and the guard that stops it being tightened further.
 
-    Measured 2026-08-30 across 20 VidVRD and 13 Something-Else clips. Tighter
+    Measured across 20 VidVRD and 13 Something-Else clips. Tighter
     bounds always raise separation, so separation alone would drive the
     threshold to zero. What stops it is that a REAL trajectory must keep
     scoring high validity:
@@ -197,17 +197,17 @@ class TestBoundCalibration(unittest.TestCase):
            `offcanvas_rate` decides the test rather than the displacement
            bound.
 
-        2. **Quantisation is the important one.** Every trajectory M3 ever
+        2. Quantisation is the important one. Every trajectory M3 ever
            scores comes out of `latents_to_boxes`, so it lies on bin edges --
            300/60 = 5 px. A continuous walk has no zero-length steps, and a
            95th-percentile bound then flags about 5% of its steps BY
            DEFINITION. A quantised walk spends about half its steps not
            changing bin at all, and a zero step can never exceed the bound.
-           Measured: 0.058 of real steps flagged continuous, **0.000**
+           Measured: 0.058 of real steps flagged continuous, 0.000
            quantised.
 
         A hypothesis was tested and falsified on the way here: that
-        autocorrelation ("momentum") explained the gap. It does not -- the
+        autocorrelation ("momentum") explained the gap. It does not: the
         flagged fraction stays at 0.06-0.07 for every autocorrelation from 0.0
         to 0.9. Quantisation is the whole of it.
         """
@@ -280,7 +280,7 @@ class TestPaddingIsNotAnAdmissibleStep(unittest.TestCase):
 
     Three slots holding one real object gave `validity >= 0.667` before the
     planner did anything at all. The scrambled control receives the same lift,
-    so `separation` was never affected -- but the ADMISSIBLE threshold of 0.95
+    so `separation` was never affected, but the ADMISSIBLE threshold of 0.95
     is an absolute reading of `validity`, and 0.972 is quoted in the supervisor
     report.
     """
@@ -387,7 +387,7 @@ class TestNothingScoredIsReportedAsSuch(unittest.TestCase):
 class TestTheCommandLineSurvivesAnUnscoreableClip(unittest.TestCase):
     """`main` printed every rate with %.3f, so one clip with no object present
     stopped the whole run with a TypeError (the M3 step of
-    runs/experiments/M_evaluation_methods/run_local.sh, 2026-10-29)."""
+    runs/experiments/M_evaluation_methods/run_local.sh)."""
 
     def _result(self, scoreable):
         b = _walk(n=60, step=3.0, seed=4)

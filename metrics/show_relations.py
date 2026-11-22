@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
 """Read a planner export and print each state's relations over objects.
 
-THIS IS THE COMMAND THAT MAKES STAGE ONE COMPUTABLE. The supervisors set a
-two-stage evaluation on 2026-09-15 and asked, for the relation stage, for
+This command makes stage one computable. The supervisors set a
+two-stage evaluation and asked, for the relation stage, for
 *"a list of predicates with objects as arguments"* over a given object set O.
 
-Until 2026-09-21 `export_latents.py` wrote no `bindings` key, so a FOSAE bit
-inverted to (unit, predicate) and stopped, while `relation_oracle.py` wrote
-`predicates` and `num_objs` and could name the objects. One arm had the shape
-their record asks for and the other did not, so the two could not be compared
-on any dataset. That is why this is dataset-independent work and why it runs
-before the dataset choice.
+Without a `bindings` key in the export, a FOSAE bit inverts to (unit,
+predicate) and stops, while `relation_oracle.py` writes `predicates` and
+`num_objs` and can name the objects. With the key, both arms have the shape
+that stage one asks for, on any dataset.
 
     python3 metrics/show_relations.py <planner_export.npz>
     python3 metrics/show_relations.py <export> --frame <id> --confidence

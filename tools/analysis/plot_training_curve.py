@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tools/analysis/plot_training_curve.py — emit a learning-curve PNG + caption.
+"""tools/analysis/plot_training_curve.py: emit a learning-curve PNG + caption.
 
 Tries, in order:
   1. `training_history.csv` next to the saved model (CSVLogger, future jobs)
@@ -85,7 +85,7 @@ def _parse_log(path):
                 legacy_train.append(float(m_loss.group(1)))
                 legacy_val.append(float(m_val.group(1)))
 
-    # ---- assemble series ----
+    # assemble series
     series = {}
     if epoch_buckets:
         epochs = sorted(epoch_buckets.keys())
@@ -176,7 +176,7 @@ def latent_from(target):
     pre-encoder until `epoch * preencoder_delay` and fades it in by twice
     that, in the training phase only (`K.in_train_phase`): the val curve goes
     through the latent at every epoch. None when the run has no `aux.json` or
-    no pre-encoder. Found 2026-10-04, corrected the same day by an adversary.
+    no pre-encoder.
     """
     path = os.path.join(target, "aux.json") if os.path.isdir(target) else None
     if not path or not os.path.isfile(path):
@@ -192,7 +192,7 @@ def latent_from(target):
 def load_baseline(target):
     """`baseline.json` beside a run's CSV as a dict, or None when absent.
 
-    `model/train/strips.py vidvrd()` writes it from 2026-10-03: the loss of a model that
+    `model/train/strips.py vidvrd()` writes it: the loss of a model that
     always predicts the mean training state. Older runs and log-file targets
     have none, and they still plot.
     """
@@ -245,9 +245,9 @@ def main():
     train_loss = series.pop("loss", [])
     val_loss   = series.pop("val_loss", [])
 
-    # `rstrip(".outerr")` strips a CHARACTER SET, not a suffix: it ate every
+    # `rstrip(".outerr")` strips a character set, not a suffix: it ate every
     # trailing '.', 'o', 'u', 't', 'e' and 'r', so `logs/torture.out` and
-    # `logs/rotor.err` both wrote to `logs/.curve.png` — a hidden file, and the
+    # `logs/rotor.err` both wrote to `logs/.curve.png`, a hidden file, and the
     # same one for two different runs.
     stem = args.target
     for suffix in (".out", ".err"):
@@ -267,10 +267,10 @@ def main():
     n_panels = 1 + min(len(extras), 3)
     fig, axes = plt.subplots(n_panels, 1, figsize=(9, 3 * n_panels), squeeze=False)
 
-    # Panel 0 — train BCE vs val BCE on same axes (the actual "did model learn?" signal).
+    # Panel 0: train BCE vs val BCE on same axes (the actual "did model learn?" signal).
     # `loss`/`val_loss` are misleading on FOSAE because train `loss` includes
     # regularizer terms (preencoder_l1, zerosuppress * latent_l1) that scale with
-    # latent size — the train series ends up ~30x bigger than val on the same axes.
+    # latent size: the train series ends up ~30x bigger than val on the same axes.
     train_bce = extras.get("BCE") or train_loss
     val_bce   = extras.get("val_BCE") or val_loss
     ax = axes[0, 0]
@@ -303,7 +303,7 @@ def main():
     ax.grid(True, alpha=0.3)
     if train_bce or val_bce or base or mark:
         ax.legend()
-    # Don't drop BCE from extras — it might also be useful as a separate panel below.
+    # Don't drop BCE from extras: it might also be useful as a separate panel below.
 
     # Pick the top-3 most informative extra metrics (prefer BCE, MSE, then alphabetical)
     priority = ["BCE", "MSE", "val_BCE", "val_MSE", "activation", "preencoder_l1"]

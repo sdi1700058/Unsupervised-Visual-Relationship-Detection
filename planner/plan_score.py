@@ -17,7 +17,7 @@ import itertools
 def _assign(cost):
     """Solve the assignment problem. scipy if present, brute force if not.
 
-    MAX_OBJECTS is 10 (SPEC V4), so 10! = 3.6M permutations is the worst
+    MAX_OBJECTS is 10, so 10! = 3.6M permutations is the worst
     case for the fallback. That is slow but survivable, and the video
     overfit runs use --max-objects 3.
     """
@@ -51,14 +51,13 @@ def match_slots(pred_boxes, gt_boxes, gt_present=None):
     frame would let the mapping drift and would flatter the score.
 
     Accepts either a single frame, `(n_objs, 4)`, or a whole window,
-    `(T, n_objs, 4)`. **Prefer the window.** Solving on one frame means
+    `(T, n_objs, 4)`. Prefer the window. Solving on one frame means
     solving on frame 0 whether or not anything is annotated there, and an
-    all-zero ground-truth box is not a box at the origin — it means the object
+    all-zero ground-truth box is not a box at the origin: it means the object
     is not in that frame. Costing against it made the zero box a strong
-    attractor, and the review of 2026-08-30 measured the consequence: the
-    planner's pairing was wrong on 32.8% of realistic windows, and because a
-    wrong pairing raises the *baseline*'s error 10 times more often than it
-    lowers it, `mse_ratio` moved about 6% in this project's own favour.
+    attractor: the pairing of the planner was often wrong, and because a
+    wrong pairing raises the error of the baseline far more often than it
+    lowers it, `mse_ratio` moved in this project's own favour.
 
     So the cost is accumulated over the frames where the ground-truth object
     is actually present, and objects excluded by `gt_present` take no part in
@@ -167,7 +166,7 @@ def bbox_mse(pred_trace, gt_boxes, matching="hungarian", scoreable=None):
     return {
         # None, not 0.0. Zero is the BEST possible score, so returning it for
         # "nothing was scoreable" put a perfect window into the reported
-        # median. Measured on 2026-08-30: a window with every object absent
+        # median. Example: a window with every object absent
         # and a planner 400 px wrong on every frame scored 0.0 and passed the
         # report's motion filter.
         "mean_mse": float(sq.sum() / n_scored) if n_scored else None,
@@ -190,14 +189,14 @@ def bbox_iou(pred_trace, gt_boxes, mapping=None, matching="hungarian",
     on a bird crossing it. IoU is scale-invariant and bounded in [0, 1].
 
     It is also the quantity the video relation literature localises with: the
-    standard protocol thresholds volumetric IoU over a box trajectory at 0.5
-    (see `notes/docs/EVAL_CONSIDERED.md`). Reporting it makes the result
+    standard protocol thresholds volumetric IoU over a box trajectory at 0.5.
+    Reporting it makes the result
     legible to readers calibrated to that convention rather than to pixel MSE.
 
     `mapping` reuses the slot assignment already solved by `bbox_mse`, so the
     two metrics describe the same pairing. `scoreable` must be the same mask
-    `bbox_mse` was given, so they also describe the same **frames**. Before
-    2026-08-30 it was not passed, and the two metrics disagreed by
+    `bbox_mse` was given, so they also describe the same frames. Without it,
+    the two metrics disagree by
     construction: an object that left the scene scored `bbox_mse` 0.0 (frames
     correctly excluded) and `bbox_iou` 0.625 (the same frames scored as
     misses).
@@ -264,24 +263,24 @@ def bbox_iou(pred_trace, gt_boxes, mapping=None, matching="hungarian",
 def action_effect_consistency(pre, suc, labels):
     """Does the same named action flip the same bits wherever it applies?
 
-    **A second evaluation method, independent of frame interpolation.** The
+    A second evaluation method, independent of frame interpolation. The
     planning literature is unanimous that this is what makes a learned
     representation usable: a STRIPS operator has one add list and one delete
-    list, so an action's effect must be constant. `RELATED_WORK.md` A6
-    (Cube-Space AE) adds a training prior to enforce it; A4 rejects
-    auto-encoding objectives precisely because they do not; A7 (DeepSym)
-    grounds its symbols in action effects rather than reconstruction.
+    list, so an action's effect must be constant. The Cube-Space AE
+    adds a training prior to enforce it, other work rejects auto-encoding
+    objectives because they do not, and DeepSym grounds its symbols in action
+    effects rather than reconstruction.
 
     Nothing in this pipeline measured it. A model could reconstruct every
     frame, score well on `val_loss`, and still give every transition its own
-    idiosyncratic effect — in which case `pddl/planner.py` is not recovering an
+    idiosyncratic effect: in which case `pddl/planner.py` is not recovering an
     action model but memorising a list of observed jumps.
 
     The measure is the Jaccard overlap of the XOR deltas:
 
-    - `within`  — mean overlap between deltas carrying the **same** label
-    - `between` — mean overlap between deltas carrying **different** labels
-    - `consistency` — `within - between`, clipped at 0
+    - `within`: mean overlap between deltas carrying the same label
+    - `between`: mean overlap between deltas carrying different labels
+    - `consistency`: `within - between`, clipped at 0
 
     1.0 means every instance of an action has an identical effect and different
     actions do not overlap: a clean operator set. 0.0 means the label predicts
@@ -344,11 +343,11 @@ def latent_geometry(latents, gt_boxes, max_pairs=4000, seed=0):
     """Does Hamming distance in the latent track distance in the world?
 
     This decides whether a plan decodes to sensible boxes, and it is
-    measurable from an export alone — no planner, no search, no budget.
+    measurable from an export alone: no planner, no search, no budget.
 
     The reason it matters is `Export.boxes_for`. A plan's intermediate states
     are almost never latents the model actually produced, so they are decoded
-    by falling back to the **Hamming-nearest observed latent**. If Hamming
+    by falling back to the Hamming-nearest observed latent. If Hamming
     distance tracks position, that fallback lands near the truth. If it does
     not, the decoded box is arbitrary and no amount of search quality helps.
 
@@ -359,16 +358,16 @@ def latent_geometry(latents, gt_boxes, max_pairs=4000, seed=0):
         trained P10  spearman +0.356                                6.10 px
         trained P20  spearman +0.343                               10.16 px
 
-    **This is a screen, not a ranking**, and the distinction was measured
+    This is a screen, not a ranking, and the distinction was measured
     rather than assumed. Across six oracle variants differing only in bin
     count, `spearman` correlates +0.934 with planner error *in the wrong
     direction*: coarse bins make the code a coarse position, which raises the
     correlation and raises the quantisation floor together. Within one
     encoding family the floor predicts error at +0.985 and this does not.
 
-    - **Use it to catch a code that does not encode position at all.** The
+    - Use it to catch a code that does not encode position at all. The
       trained models sit at +0.34; no oracle variant falls below +0.53.
-    - **Do not use it to choose between two codes of the same kind.** Higher
+    - Do not use it to choose between two codes of the same kind. Higher
       there usually means coarser. Use the quantisation floor instead.
 
     Returns `spearman` (None when no pair of latents differs, since the
@@ -420,38 +419,31 @@ def latent_geometry(latents, gt_boxes, max_pairs=4000, seed=0):
 
 
 def floor_ratio(planner_mse, quantisation_floor):
-    """`planner_error / quantisation_floor` — how close to the best possible.
+    """`planner_error / quantisation_floor`: how close to the best possible.
 
-    **A measure of the representation, where `mse_ratio` is a measure of the
-    clip.** `mse_ratio` divides by the linear-interpolation baseline, and
-    measured over 22 screened clips that baseline spans **1575x** (2.0 to
-    3084.5) while the oracle's planner error spans **5x** (20.4 to 100.4). A
+    A measure of the representation, where `mse_ratio` is a measure of the
+    clip. `mse_ratio` divides by the linear-interpolation baseline, and
+    that baseline varies across clips far more than the planner error. A
     ratio reports whichever of its parts varies most, so `mse_ratio` reports
-    how non-linear a clip happens to be (`SPEC.md` V38).
+    how non-linear a clip happens to be.
 
-    The quantisation floor spans only **1.9x** across the same clips, so
+    The quantisation floor varies little across clips, so
     dividing by it leaves the numerator in charge.
 
-    Validated on two independent samples before being written, because two
-    measures were already narrowed after shipping on small evidence this week::
+    On two independent samples of clips, the coefficient of variation of
+    `floor_ratio` across clips was lower than that of `mse_ratio`.
 
-        n=10, paired    floor_ratio CV 0.51   mse_ratio CV 0.79
-        n=22, oracle    floor_ratio CV 0.52   mse_ratio CV 1.87   3.6x steadier
+    Report both. They answer different questions:
 
-    For one fixed representation across 22 clips, `mse_ratio` ranged 0.01 to
-    25.19 and `floor_ratio` 0.91 to 5.51.
-
-    **Report both.** They answer different questions:
-
-    - `mse_ratio < 1` — does this beat the trivial alternative? Practical
+    - `mse_ratio < 1`: does this beat the trivial alternative? Practical
       utility, and the question the thesis's task statement asks.
-    - `floor_ratio -> 1` — how close is this to the best any representation
+    - `floor_ratio -> 1`: how close is this to the best any representation
       could do at this bin resolution? Representation quality.
 
     A value below 1 is possible rather than an error: slot matching can pair
     boxes more favourably than the identity the floor assumes.
 
-    None when either input is missing or the floor is not positive (V29).
+    None when either input is missing or the floor is not positive.
     """
     if planner_mse is None or quantisation_floor is None:
         return None
@@ -469,17 +461,17 @@ def moving_gt_steps(gt_boxes, tol=1e-3):
     `00005005` opens with sixty consecutive motionless frame pairs, which is
     eight windows of pure noise at window 8.
 
-    This counts from the **annotations**, not from the latents, which is the
+    This counts from the annotations, not from the latents, which is the
     whole point of having it beside `moving_steps`: a model can change its code
     while the objects stand still, and that is a fact about the model rather
     than about the window being measurable.
 
-    An object appearing or disappearing is **not** motion. Differencing raw
+    An object appearing or disappearing is not motion. Differencing raw
     boxes made a present-to-absent step look like a large jump, so a window
-    where nothing moved but one object left scored as moving — and that was
+    where nothing moved but one object left scored as moving, and that was
     the gate that let a window with no scoreable data at all into the report.
-    Measured and fixed 2026-08-30. The step is therefore computed only over
-    objects present in **both** frames of a pair.
+    The step is therefore computed only over
+    objects present in both frames of a pair.
     """
     import numpy as np
 
@@ -499,24 +491,20 @@ def moving_gt_steps(gt_boxes, tol=1e-3):
 def mse_ratio(planner_mse, baseline_mse, floor=1e-6):
     """`planner_mse / baseline_mse`, or None when the ratio means nothing.
 
-    **Context, not the result.** The result of the interpolation task is
+    Context, not the result. The result of the interpolation task is
     `bbox_mse`: how far the planner put each box from where the ground truth
     put it, in canvas pixels. That is the question the task asks and it is what
     gets reported.
 
-    This ratio answers a second and narrower question -- *was the task worth
-    winning* -- because over a short window objects often move nearly linearly,
+    This ratio answers a second and narrower question: *was the task worth
+    winning*, because over a short window objects often move nearly linearly,
     so a straight line between the two given endpoints already lands close to
     the truth. A small `bbox_mse` on such a window shows the window was easy,
     not that the planner did anything. Read the two together: the pixel error
     is the finding, the ratio says how much credit it deserves.
 
-    This docstring called the ratio "the headline number of this project" until
-    2026-09-07, and that inverted the two. The inversion had a cost: because a
-    clip is only "winnable" where `mse_ratio < 1` is arithmetically reachable,
-    the ratio is what drove the crossover screen that cut 800 clips to 88, and
-    then to 26 at window 8 once the floor was corrected. Pixel error needs no
-    such exclusion -- it is defined on every clip.
+    Pixel error is defined on every clip. A clip is only "winnable" where
+    `mse_ratio < 1` is arithmetically reachable.
 
     Its degenerate cases still matter more than its arithmetic. It is None when either side is missing, and None when
     the baseline is at or below `floor`: linear interpolation is exact on a
@@ -603,10 +591,10 @@ def score_window(pred_trace, gt_boxes, baseline_trace=None,
     below 1 means the planner beat the straight line.
 
     `endpoints` is the (init, goal) ground-truth box pair. When supplied, any
-    object absent at either endpoint is dropped from **both** metrics.
+    object absent at either endpoint is dropped from both metrics.
     `linear_interp_bboxes` interpolates raw boxes, so an object missing at an
     endpoint has its straight line drawn from the origin, and the resulting
-    baseline error is enormous — which flatters the planner. The exclusion has
+    baseline error is enormous, which flatters the planner. The exclusion has
     to be shared, or the two sides are measured on different frames.
     """
     import numpy as np
@@ -620,8 +608,8 @@ def score_window(pred_trace, gt_boxes, baseline_trace=None,
     result = {"planner": bbox_mse(pred_trace, gt_boxes, matching, scoreable)}
 
     # Every metric below gets the SAME pairing and the SAME mask as the error.
-    # Before 2026-08-30 `bbox_iou` and `temporal_order` got neither, so the
-    # three numbers in one row described three different object-frame sets.
+    # Without this, `bbox_iou` and `temporal_order` get neither, and the
+    # three numbers in one row describe three different object-frame sets.
     mapping = result["planner"]["mapping"]
     result["temporal_order"] = temporal_order(pred_trace, gt_boxes,
                                               mapping=mapping,
@@ -666,7 +654,7 @@ def summarize(found, plan_length, wall_s, window=None, scores=None, extra=None):
         out["hungarian_mapping"] = scores["planner"]["mapping"]
         out["matching_mode"] = scores["planner"]["matching_mode"]
         out["temporal_order"] = scores.get("temporal_order")
-        # SPEC V38: reported beside mse_ratio, because mse_ratio measures the
+        # Reported beside mse_ratio, because mse_ratio measures the
         # clip and this measures the representation.
         out["floor_ratio"] = scores.get("floor_ratio")
         out["quantisation_floor"] = scores.get("quantisation_floor")
@@ -689,7 +677,7 @@ def truthy(value):
     """Read a CSV boolean written by any of the writers in this project.
 
     `summary.csv` carries `reachability` and `beats_baseline` as Python's
-    `str(bool)` -- `True` / `False` -- while the skip row written by
+    `str(bool)`: `True` / `False`, while the skip row written by
     `eval_plannability.sh` uses lowercase `false`. Four readers compared
     against the literal `"True"` and one used a helper, so the same column was
     parsed five ways across the project.

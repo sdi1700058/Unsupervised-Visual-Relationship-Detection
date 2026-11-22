@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# M6 - does the same action have the same effect wherever it applies?
+# M6: does the same action have the same effect wherever it applies?
 #
 # Builds the oracle exports the table needs, then measures every row. No GPU,
 # no training run, no cluster. Read runs/experiments/M6_effect_determinism/README.md
@@ -11,7 +11,7 @@ set -u
 
 cd "$(dirname "$0")/../../.." || exit 1
 
-# An unbounded local run crashed this workstation on 2026-08-28.
+# Cap memory: an unbounded local run can crash a workstation.
 ulimit -v 6000000
 
 PY=.venv-local/bin/python
@@ -22,11 +22,9 @@ OUT=${M6_OUT:-eval/M6}
 EXPORTS=eval/exports/m6
 mkdir -p "$EXPORTS" "$OUT"
 
-# ---------------------------------------------------------------------------
 # Which clips. The screened lists live under eval/, which is gitignored, so a
 # fresh checkout falls back to the first clips in name order. The fallback is
 # stated rather than silent, because the two sets are not the same dataset.
-# ---------------------------------------------------------------------------
 vidvrd_clips() {
     if [ -f eval/datasets/clips/vidvrd_winnable_clips.txt ]; then
         grep -v '^#' eval/datasets/clips/vidvrd_winnable_clips.txt | grep -v '^$' | head -n "$CLIPS"
@@ -49,9 +47,9 @@ vidor_clips() {
 
 # build_oracle <annotation-json> <output-npz> <encoding>
 #
-# stdout is suppressed and stderr is not. It used to be `>/dev/null 2>&1`, so
-# "could not build" was the whole report and a clip lost to a missing reader,
-# a malformed annotation or the memory cap all looked the same.
+# stdout is suppressed and stderr is not. With `>/dev/null 2>&1`, "could not
+# build" is the whole report, and a clip lost to a missing reader, a malformed
+# annotation or the memory cap all look the same.
 build_oracle() {
     [ -f "$2" ] && return 0
     "$PY" planner/position_oracle.py "$1" --out "$2" --encoding "$3" \
@@ -85,10 +83,8 @@ for rel in $(vidor_clips); do
         VIDOR_BINARY="$VIDOR_BINARY,$EXPORTS/vidor-binary-$name.npz"
 done
 
-# ---------------------------------------------------------------------------
 # The rows. A trained export that is not on disk is skipped by name, so a
 # missing model costs one row and not the run.
-# ---------------------------------------------------------------------------
 ROWS=()
 add_trained() {   # add_trained <label> <glob>
     for f in $2; do

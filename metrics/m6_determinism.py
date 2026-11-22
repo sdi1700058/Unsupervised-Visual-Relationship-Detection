@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""M6 - does the same action have the same effect wherever it applies?
+"""M6: does the same action have the same effect wherever it applies?
 
-**The property under test is what makes a transition writable as STRIPS.** A
+The property under test is what makes a transition writable as STRIPS. A
 STRIPS operator says: in any state where the precondition holds, these
 propositions become true and these become false. The quantifier is the point.
 It is what lets a planner chain operators it never saw chained, and it is the
 only reason search works at all. The Cube-Space AutoEncoder (Asai and Muise
-2020, entry `A6` in `notes/thesis/RELATED_WORK.md`) builds that quantifier into
+2020) builds that quantifier into
 the architecture: an action becomes a constant vector added in latent space.
 
 FOSAE has no such prior, so `planner/pddl/planner.py` mines operators
@@ -25,14 +25,14 @@ definition, so the number describes the action model the planner reads::
     .venv-local/bin/python metrics/m6_determinism.py \\
         "oracle VidOR=a.npz,b.npz" other.npz --out-dir eval/M6
 
-**The metric has one obvious way to lie, and it is guarded here rather than in
-the reader.** If every transition has its own effect, then every operator's
+The metric has one obvious way to lie, and it is guarded here rather than in
+the reader. If every transition has its own effect, then every operator's
 precondition holds only in the state that produced it, no operator can ever be
 contradicted, and the pooled rate is exactly 1.0 - for a dataset that memorised
 itself and generalises to nothing. So the headline rate counts only operators
 whose precondition holds in more than one state, the naive rate that includes
 the rest is reported beside it under its own name, and `verdict` checks effect
-reuse and the testable share **before** it grades anything.
+reuse and the testable share before it grades anything.
 
 numpy and the standard library only, so it runs on the cluster's Python 3.6.
 """
@@ -47,11 +47,9 @@ from collections import OrderedDict
 import numpy as np
 
 
-# ---------------------------------------------------------------------------
 # Constants, pre-registered in runs/experiments/M6_effect_determinism/README.md.
 # Moving one after reading the data turns the measurement into a search for a
 # story, so each is named here and referred to by name below.
-# ---------------------------------------------------------------------------
 
 # Hamming distance in bits between the predicted successor and the recorded
 # one. Zero is the STRIPS reading: the two words must be the same.
@@ -73,9 +71,7 @@ DETERMINISTIC = 0.90
 NON_DETERMINISTIC = 0.50
 
 
-# ---------------------------------------------------------------------------
 # Reading a dataset
-# ---------------------------------------------------------------------------
 
 def clips_from_frame_ids(frame_ids):
     """The clip each state belongs to. A frame id reads `clip/frame`.
@@ -161,9 +157,7 @@ def transitions(latents, clips=None):
     return z[idx], z[idx + 1], dropped
 
 
-# ---------------------------------------------------------------------------
 # Effects and operators
-# ---------------------------------------------------------------------------
 
 def group_effects(pre, suc):
     """The distinct (add, delete) effects, with the transitions behind each.
@@ -226,7 +220,7 @@ def precondition_agreement(pre, members, add, dele):
     `agreement` is the share of latent bits that hold the same value in every
     source state of the group. It reads in one direction only when it is put
     beside `extra_bits`, the count of those constant bits that the mined
-    precondition does **not** name:
+    precondition does not name:
 
     * agreement near 1 with many extra bits: the operator fires from states
       that are nearly the same word, so it is a memorised pair wearing an
@@ -235,7 +229,7 @@ def precondition_agreement(pre, members, add, dele):
       that differ everywhere except where they must, which is what a STRIPS
       operator does.
 
-    **A group of one always agrees with itself**, so the aggregate in `measure`
+    A group of one always agrees with itself, so the aggregate in `measure`
     is taken over groups of two or more. Averaging the singletons in made the
     number report the sparsity of the latent code: on a one-hot oracle where
     96% of operators fire once, the mean read 0.999 whatever the groups did.
@@ -329,9 +323,7 @@ def permute_successors(suc, seed=0):
     return suc[rng.permutation(len(suc))]
 
 
-# ---------------------------------------------------------------------------
 # The measurement
-# ---------------------------------------------------------------------------
 
 def measure(pre, suc, tolerance=TOLERANCE, max_effects=0):
     """Determinism of the mined operators over one dataset.
@@ -341,7 +333,7 @@ def measure(pre, suc, tolerance=TOLERANCE, max_effects=0):
     delete`, and the dataset recorded something. `agree` counts the tests the
     dataset passes.
 
-    **The headline `determinism` counts only testable operators**, those whose
+    The headline `determinism` counts only testable operators, those whose
     precondition holds in more than one source state. An operator whose
     precondition holds in exactly one state is satisfied only where it fired,
     was never given the chance to disagree, and would contribute a free 1.0.
@@ -492,9 +484,7 @@ def analyse(latents, clips=None, tolerance=TOLERANCE, seed=0, label=None,
     return row
 
 
-# ---------------------------------------------------------------------------
 # The reading, decided in advance
-# ---------------------------------------------------------------------------
 
 def verdict(row):
     """The reading. The two vacuity checks come first, on purpose.
@@ -574,9 +564,7 @@ def verdict(row):
             "spread." % (rate, NON_DETERMINISTIC, DETERMINISTIC))
 
 
-# ---------------------------------------------------------------------------
 # The figure
-# ---------------------------------------------------------------------------
 
 def _esc(text):
     """XML-safe text.
@@ -729,9 +717,7 @@ def write_svg(rows, path, title="M6 - effect determinism"):
     return path
 
 
-# ---------------------------------------------------------------------------
 # Command line
-# ---------------------------------------------------------------------------
 
 def _print_row(row):
     def num(key, fmt="%.3f"):

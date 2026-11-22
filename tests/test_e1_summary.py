@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The E1 summary must not compare a whole arm against another arm's easiest 7%.
 
-The regression these tests lock down is real and it was shipped. On the run of
-2026-08-31 the structured arm solved 160 of 160 windows and the unstructured
+The regression these tests lock down: in one run the structured arm solved
+160 of 160 windows and the unstructured
 arm solved 8 of 116. The summariser took the median `bbox_mse` of each, found
 unstructured lower, and wrote *"structure does not predict plannability"*. Those
 8 windows are the only ones that arm could reach, so they are its easiest, and
@@ -185,7 +185,7 @@ class TestOneWindowPerExport(unittest.TestCase):
 
     `_window_of` keyed on `(init, goal)` alone. While an arm was one export
     that was harmless, because the pair is unique inside one export. It stops
-    being harmless the moment an arm is sliced per clip -- which is what E1
+    being harmless the moment an arm is sliced per clip, which is what E1
     needs, because concatenating eleven clips into one export puts ten joins
     inside the sliding window and measures the cut rather than the motion.
 

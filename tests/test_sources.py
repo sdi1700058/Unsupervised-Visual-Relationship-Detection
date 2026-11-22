@@ -1,4 +1,4 @@
-"""The state sources and the split of each row. Added 2026-10-31."""
+"""The state sources and the split of each row."""
 
 import json
 import os

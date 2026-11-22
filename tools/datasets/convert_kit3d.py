@@ -1,25 +1,24 @@
 #!/usr/bin/env python3
 """KIT Bimanual from its 3D boxes into the VidVRD format FOSAE reads.
 
-WHY. The 2D converter, `tools/datasets/convert_kit.py`, reads `2d_objects`,
+The 2D converter, `tools/datasets/convert_kit.py`, reads `2d_objects`,
 the YOLO detections. They name one box for each class, so a second bowl is
 lost in each frame. They misname objects, for example a hammer as `knife`.
 And they hold no hand. `3d_objects` holds tracked instances such as
 `bowl_7` and `bowl_18`, and both hands as `LeftHand_N` and `RightHand_N`.
-The author decided on 2026-10-05 to convert KIT from them. Plan
-`notes/plans/2026-10-05-dataset-fixes.md`, F3 (archived, see workbench/ARCHIVE.md).
+This converter reads KIT from them.
 
-THE CAMERA. The 3D boxes are axis-aligned boxes in mm, and the release ships
+The 3D boxes are axis-aligned boxes in mm, and the release ships
 no camera values. Each take fits its own pinhole camera, focal lengths,
-principal point, rotation and translation, by robust least squares from the
+principal point, rotation and translation, by outlier-tolerant least squares from the
 3D box centres to the centres of the 2D box of the same class, on frames
-where that class has exactly one box in each. Measured on 2026-10-05: one
+where that class has exactly one box in each. One
 camera for all takes misses the takes of other subjects by a median of
 about 29 px, and a camera for each take, fit on the first half of its
 frames, misses the second half by a median of 5.1 px over 15 takes. So a
 take whose held-out error is above `--max-error` px is dropped.
 
-THE RULES THIS FILE ADDS, each a choice of this project:
+The rules that this file adds, each a choice of this project:
   identity   the track is the `instance_name`. Its category is the class it
              carries most often, because the class of one instance can change
              between frames
@@ -82,7 +81,7 @@ def project(P, X):
 
 
 def fit_camera(X, U, q0=None):
-    """`q` that projects `X` onto `U`, robust to a few wrong matches."""
+    """`q` that projects `X` onto `U`, tolerant of a few wrong matches."""
     from scipy.optimize import least_squares
     X = np.asarray(X, dtype=float)
     U = np.asarray(U, dtype=float)
@@ -105,8 +104,8 @@ def fit_camera(X, U, q0=None):
 def oriented(P, X):
     """`P` or `-P`, whichever puts the points `X` in front of the camera.
 
-    Both give the same pixels, so a fit may return either. Found on
-    2026-10-05: with the wrong one, `projected_box` refused every box of 47
+    Both give the same pixels, so a fit may return either. With the wrong one,
+    `projected_box` refused every box of 47
     of 66 windows as behind the camera.
     """
     return -P if np.median(_homogeneous(P, X)[:, 2]) < 0 else P
@@ -180,24 +179,22 @@ def take_fps(text):
 def relation_instances(d3, relations, tracks, start, size, tid_of):
     """KIT's own relations over the clip's tracks, in the VidVRD field.
 
-    `d3` and `relations` are indexed by the frame of the TAKE, and
-    `subject_index` and `object_index` point into `d3` OF THE SAME FRAME, so
+    `d3` and `relations` are indexed by the frame of the take, and
+    `subject_index` and `object_index` point into `d3` of the same frame, so
     index 0 is a different instance in another frame. `begin_fid` counts from
     the start of the clip and `end_fid` is one past the last frame, which is
     how VidVRD writes them. A relation whose subject or object is not one of
     `tracks` is dropped, and an unbroken run of frames is one instance.
 
     The relations are written as KIT computes them, with no smoothing.
-    Measured 2026-10-10 on 7 role clips: the median instance lasts 1 frame
-    and 57 per cent last a single frame. Two causes, and the first draft of
-    this note gave only one. KIT scores each frame on its own, so a pair near
-    a threshold flickers. AND the track itself drops out of `3d_objects`: in
+    On 7 role clips, the median instance lasts 1 frame
+    and 57 per cent last a single frame. There are two causes. KIT scores each
+    frame on its own, so a pair near
+    a threshold flickers. And the track itself drops out of `3d_objects`: in
     160 of the 199 role clips, 80 per cent, some frame holds no entry for one
     of the three roles, 5,147 frame-and-track pairs in all, and every relation
     of that track ends there. Smoothing either one would change the ground
-    truth, so it is a separate decision. Plan
-    notes/plans/2026-10-10-relations-and-boxes.md, A1
-    (archived, see workbench/ARCHIVE.md).
+    truth, so it is a separate decision.
     """
     keep = set(tracks)
     open_at, out = {}, []
@@ -285,8 +282,8 @@ def cycles(segments):
     """`[(start, end)]`, each a run of actions of one hand from one idle to
     the next: approach, lift, pour, place and retreat around one object.
 
-    A single action is short at 30 fps: 194 of the actions of 41 takes ran
-    under 30 frames on 2026-10-05. A cycle is the unit HA-ViD calls a
+    A single action is short at 30 fps: 194 of the actions of 41 takes run
+    under 30 frames. A cycle is the unit HA-ViD calls a
     primitive task."""
     out, current = [], None
     for start, end, action in segments:
@@ -319,12 +316,12 @@ def _touch_counts(frames3d, relations, start, end, who):
 
 
 def _top(counter):
-    """The most common key, and the FIRST NAME when counts tie.
+    """The most common key, and the first name when counts tie.
 
     `Counter.most_common` returns equal counts in insertion order, and these
     counters are filled from a set of instance names, which Python orders by
-    hash. An adversary ran one real clip under three values of
-    PYTHONHASHSEED on 2026-10-11 and got three different target objects,
+    hash. One real clip under three values of
+    PYTHONHASHSEED gave three different target objects,
     `banana_10`, `cereals_2` and `knife_6`, all four candidates touching the
     moved object in 80 of 80 frames. Two of the 199 role clips hold such a
     tie. The name settles it, so the conversion repeats.
@@ -466,7 +463,7 @@ def main(argv=None):
     ap.add_argument("--ids-out", required=True)
     ap.add_argument("--force-ids-out", action="store_true",
                     help="overwrite an existing ids list. Two tracked\n"
-                         "lists were lost without this, OPEN-ISSUES I28")
+                         "lists were lost without this.")
     ap.add_argument("--size", type=int, default=150)
     ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--max-error", type=float, default=10.0)

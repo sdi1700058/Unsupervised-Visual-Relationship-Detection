@@ -220,7 +220,7 @@ PLAN_FOUND = (0, 1, 2, 3)
 
 
 def call_fast_downward(domain, problem, out_dir, time_budget_s=60):
-    """Run the planner. Fixed search config so reruns match (SPEC V15).
+    """Run the planner. Fixed search config so that reruns match.
 
     The function deletes the old plan files before the run. After an exit
     code that is not in PLAN_FOUND, it deletes the new plan files too, so
@@ -253,10 +253,9 @@ def call_fast_downward(domain, problem, out_dir, time_budget_s=60):
 def _solve(z_init, z_goal, z_all, time_budget_s, out_dir, export=None,
            plan_length=None, length_mode="max", **_):
     # The two endpoints encode the same latent, so the empty plan is genuinely
-    # the shortest plan -- and it is not a planned window. `bfs.search` carries
-    # this guard and records what its absence cost: 108 of 385 recorded rows
-    # read `reachability=True` with `plan_length=0`, and one run reported
-    # "6 of 12 solved" where the true count of planned windows was zero.
+    # the shortest plan, and it is not a planned window. `bfs.search` carries
+    # this guard too. Without it, a run reports solved windows where the true
+    # count of planned windows is zero.
     # Returning before the domain is written also keeps this checkable without
     # an external planner installed.
     import numpy as _np

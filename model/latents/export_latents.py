@@ -60,9 +60,9 @@ def bindings_from_attention(attention):
 def invert_bit(bit, bindings, P):
     """One bit of the U*P latent, as (object, ..., predicate).
 
-    THIS IS WHY THE EXPORT NEEDED A `bindings` KEY. Without it a FOSAE bit
+    The export needs a `bindings` key for this reason. Without it a FOSAE bit
     inverts to (unit, predicate) and stops, so stage one of the two-stage
-    evaluation the supervisors set on 2026-09-15 is not computable for any
+    evaluation is not computable for any
     dataset. With it a bit reads as a predicate over named objects, which is
     the shape their record asks for.
 
@@ -89,8 +89,8 @@ def invert_bit(bit, bindings, P):
 def relations_of_state(latent, bindings, P):
     """Every TRUE bit of one state, as a relation over objects.
 
-    This is R(O) in the supervisors' own notation, from the record of
-    2026-09-15: the estimated set of relations their matching metric scores
+    This is R(O) in the notation of the supervisors: the estimated set of
+    relations their matching metric scores
     against the true set R'(O).
 
     `latent` is one state's flat (U*P,) code, `bindings` its (U, A) table.
@@ -195,12 +195,12 @@ def export(model_dir, npz_path=None, out_path=None, batch=512):
     # autoencoder's input placeholder, so decoder.predict(z) dies with
     #   InvalidArgumentError: You must feed a value for placeholder tensor
     #                         'autoencoder' with dtype float and shape [?,3,392]
-    # Fixing that would mean editing model/model.py, which SPEC C2 forbids.
+    # Fixing that would mean editing model/model.py, which stays an upstream copy.
     #
     # It is also unnecessary. Every latent in this table came from the state
     # at the same index, so decode(encode(x)) is autoencode(x) and the boxes
     # are identical. The planner never decodes a latent that is not already in
-    # the table either — model/latents/export.py looks boxes up by latent and falls
+    # the table either: model/latents/export.py looks boxes up by latent and falls
     # back to the nearest row by Hamming distance.
     recon = apply_in_batches(net.autoencode, states, batch)
     decoded = features_to_bboxes(recon)
@@ -220,8 +220,8 @@ def export(model_dir, npz_path=None, out_path=None, batch=512):
         "frame_ids": np.asarray([str(f) for f in frame_ids], dtype="U256"),
     }
 
-    # WHICH OBJECTS EACH BIT IS ABOUT, and without this the export is not
-    # usable for stage one. The supervisors asked on 2026-09-15 for relations
+    # Which objects each bit is about. Without this the export is not
+    # usable for stage one. Stage one needs the relations
     # as a list of predicates with objects as arguments. A latent bit alone
     # inverts to (unit, predicate) and stops there, so the FOSAE arm and the
     # oracle arm of `relation_oracle.py` could not be compared at all.
@@ -279,8 +279,8 @@ def main(argv=None):
                     help="defaults to <model_dir>/planner_export.npz")
     ap.add_argument("--batch", type=int, default=512,
                     help="states per call to the model. The whole array in "
-                         "one call was killed at 8 GB on the 14,314 states "
-                         "of the KIT role clips, 2026-10-10. 0 means one "
+                         "one call can run out of memory on a large clip "
+                         "set. 0 means one "
                          "call.")
     args = ap.parse_args(argv)
 

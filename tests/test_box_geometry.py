@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for `box_geometry.py` and the metrics it feeds. numpy only — no
+"""Tests for `box_geometry.py` and the metrics it feeds. numpy only: no
 keras, no data on disk."""
 
 import os
@@ -38,9 +38,9 @@ class TestQuantise(unittest.TestCase):
     def test_dequantise_returns_the_bin_left_edge(self):
         """Matches `model/latents/decode.py`, which is the point of the oracle.
 
-        This asserted the bin CENTRE until 2026-08-30. The centre is the
+        The test checks the left edge, not the bin centre. The centre is the
         better estimator, but no trained model's decoder emits it --
-        `decode.py:79` takes `argmax * (canvas_w / X)`, the left edge -- so
+        `decode.py:58` takes `argmax * (canvas_w / X)`, the left edge, so
         the oracle's floor sat 4x below the floor it was the ceiling for.
         """
         self.assertAlmostEqual(dequantise(0, 10, 100), 0.0)
@@ -227,9 +227,9 @@ class TestBboxIoU(unittest.TestCase):
         """An all-zero box on both sides has zero union and must not count
         as a perfect overlap.
 
-        Since 2026-08-30 `bbox_iou` excludes absent ground truth rather than
-        scoring it as a miss, so a window that is nothing BUT padding has no
-        scoreable frame at all and reports None -- the same "no data" signal
+        `bbox_iou` excludes absent ground truth rather than
+        scoring it as a miss, so a window that is nothing but padding has no
+        scoreable frame at all and reports None: the same "no data" signal
         `bbox_mse` now gives. Either way it is not 1.0, which is what this
         test exists to prevent.
         """
@@ -292,7 +292,7 @@ def _has_pillow():
 
 @unittest.skipUnless(_has_pillow(), "needs pillow (present in .venv-local)")
 class TestSynthBboxContract(unittest.TestCase):
-    """`boxes_from_vidvrd` must read what `tools/synth_bbox.py` (archived, see workbench/ARCHIVE.md) writes.
+    """`boxes_from_vidvrd` must read the synthetic box format.
 
     That tool runs MediaPipe hands plus Grounded-DINO and produces a
     VidVRD-schema JSON with no `relation_instances`, no `fps` and no
@@ -348,9 +348,9 @@ class TestSynthBboxContract(unittest.TestCase):
     def test_slot_identity_survives_an_area_crossover(self):
         """The left hand must stay in its slot when it grows past the right.
 
-        Before 2026-08-30 slots were ordered by per-frame area, so the two
-        hands swapped mid-clip and the oracle -- whose own docstring calls
-        these latents "perfect by construction" -- injected a teleport that
+        With slots ordered by per-frame area, the two
+        hands swapped mid-clip and the oracle, whose own docstring calls
+        these latents "perfect by construction", injected a teleport that
         never happened.
         """
         from metrics.box_geometry import boxes_from_vidvrd

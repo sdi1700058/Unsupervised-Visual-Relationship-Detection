@@ -8,7 +8,7 @@ with it to 1e-9. The predictors are those of `triplet_eval.py`, plus
 `recognition` gives the package a copy of `Disentangle.decompose` that
 searches the class table once for each component, not once for each id
 of each frame. The scores do not change, and VidVRD runs about 20 times
-faster (measured 2026-11-04).
+faster.
 
     .venv-local/bin/python metrics/ivt_eval.py --dataset se \\
         --out workbench/eval/triplet/<date>
@@ -41,7 +41,7 @@ WITH_PREDICATE = ("ivt", "v", "iv")     # null in the JSON for NAMELESS
 TOLERANCE = 1e-9
 
 
-# ------------------------------------------------------------ class table
+# class table
 
 def class_list(docs):
     """The sorted triplets of every true instance of every clip."""
@@ -80,7 +80,7 @@ def _check_table(table, num_class):
         "column 0 of the class table is not 0 .. num_class - 1"
 
 
-# --------------------------------------------------------- the own copy
+# the own copy
 
 def component_matrix(values, table, component):
     """The columns of a component: the largest value of the classes of each
@@ -127,7 +127,7 @@ def own_scores(clips, table):
                      for targets, scores in clips])
 
 
-# ------------------------------------------------------------ the package
+# the package
 
 def recognition(table):
     """`ivtmetrics.Recognition` with the class table as its `bank`. The
@@ -155,7 +155,7 @@ def _decompose_once(m):
     gives a read-only copy of the table, so a change in place stops it too.
     The copy holds `m` by a weak reference. A strong one makes a reference
     cycle, and the arrays of `m` then stay in memory until the cycle
-    collector runs: the four VidVRD sources of job 51132104 used 25 GB.
+    collector runs.
 
     ivtmetrics is Copyright (c) 2022, Research Group CAMMA, under the BSD
     2-Clause licence. `THIRD_PARTY.md` (sections 3 and 7) holds the notice
@@ -212,7 +212,7 @@ def largest_difference(a, b):
     return worst
 
 
-# ------------------------------------------------------------ predictors
+# predictors
 
 def targets(doc, frames, column):
     """`(frames, classes)` int: 1 where a class holds at a frame. `column`
@@ -306,7 +306,7 @@ def probe_scores(doc, frames, keys, scores, vocabulary, column, floor):
     return out
 
 
-# ------------------------------------------------------------ the run
+# the run
 
 def run_dataset(spec, out_dir):
     """Score the six predictors on one rung and write `ivt_<name>.json`."""

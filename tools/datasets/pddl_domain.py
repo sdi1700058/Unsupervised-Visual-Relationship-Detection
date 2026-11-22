@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
 """The PDDL domain of Something-Else, read for the relations it states.
 
-WHY IT IS HERE AND NOT IN `workbench`. The relations of Something-Else come
+The relations of Something-Else come
 from the published domain of Migimatsu and Bohg, arXiv 2109.14718, shipped as
 `data/video/something_else/raw/twentybn_domain.pddl`. Reading it is a step of
 the conversion, so it belongs in the public tree with the converter that uses
-it. `workbench/scripts/analysis/something_else_relations.py` wrote these functions first,
-on 2026-10-03, to measure the dataset, and now imports them from here rather
-than holding a second copy. Plan
-notes/plans/2026-10-10-relations-and-boxes.md, A2.
+it.
 
 The domain states, for each of its 174 actions, a precondition and an effect
-over 37 predicates, 10 of them binary. An action FLIPS a predicate when the
+over 37 predicates, 10 of them binary. An action flips a predicate when the
 effect asserts what the precondition denies, or the reverse, which is the
-domain's own statement that the action changes it. Measured 2026-10-11 over
-the 234 clips that train: every clip's template maps to an action that flips
+domain's own statement that the action changes it. Over the 234 clips that
+train: every clip's template maps to an action that flips
 at least one binary predicate, 151 of those argument pairs are object to
 object and 139 are object to hand, and none names anything that is not a
 track of the clip.
@@ -32,21 +29,19 @@ STATIC_PREFIX = "is-"
 
 
 def _strip_comments(text):
-    """PDDL comments out a line with `;`, and the domain uses it to DISABLE
-    a predicate: `twentybn_domain.pddl:997` holds `; (attached ?a ?b)` inside
+    """PDDL comments out a line with `;`, and the domain uses it to disable a
+    predicate: `twentybn_domain.pddl:997` holds `; (attached ?a ?b)` inside
     an effect. Reading that line as an assertion put a relation its own
-    author had switched off into 5 of the 234 training clips, found
-    2026-10-11."""
+    author had switched off into 5 of the 234 training clips."""
     return "\n".join(line.split(";", 1)[0] for line in text.splitlines())
 
 
 def _balanced(text, start):
     """The end of the s-expression that opens at `start`, by paren depth.
 
-    The action reader used to take everything to the next `(:action `, so
-    the LAST action of a file swallowed whatever followed it. `wipe` came
-    out with an effect of 8,130 characters holding every axiom of the file,
-    where its own effect is about 70. Found 2026-10-11.
+    Reading to the next `(:action ` instead makes the last action of a file
+    swallow whatever follows it: `wipe` then gets an effect of 8,130
+    characters, where its own effect is about 70.
     """
     depth = 0
     for i in range(start, len(text)):

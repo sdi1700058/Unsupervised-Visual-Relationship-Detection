@@ -3,12 +3,12 @@
 
 VidVRD does not annotate every frame. `tools/datasets/setup_dataset.py --fill-annotations`
 carries the last annotated box forward into the gaps, which makes those
-transitions **identical on both sides**: the boxes do not move because there
+transitions identical on both sides: the boxes do not move because there
 was nothing to move them. A model trained on that data spends a large fraction
 of its transitions learning "nothing changed", and every evaluation window
 falling inside a gap measures noise.
 
-Measured across all 800 training clips on 2026-08-28:
+Measured across all 800 training clips:
 
     fraction of frames filled   median 0.367   p90 0.765
     motion per annotated step   median 10.11 px   p90 33.05 px
@@ -22,7 +22,7 @@ subset is what this tool exists to find.
     python3 tools/datasets/screen_vidvrd.py --no-fill-only --min-disp 5 \\
         --min-frames 40 --list clean.txt
 
-Reads annotation JSON with the standard library and numpy only — no latplan,
+Reads annotation JSON with the standard library and numpy only: no latplan,
 no frames, no keras, no cluster. It reports raw pixel displacement in the
 video's own resolution rather than canvas pixels, because the question here is
 which clips to bake, which is upstream of any canvas.
@@ -40,12 +40,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
 
 
-# --------------------------------------------------------------------------
 # Criterion 0: does the clip's subject obey rules FOSAE could detect?
 #
 # `DATASETS.md` Criterion 0 outranks annotation density. FOSAE worked on the
 # 8-puzzle and blocksworld because those worlds constrain what happens next.
-# A clip qualifies when one object's motion **depends on** another's, not when
+# A clip qualifies when one object's motion depends on another's, not when
 # the two merely occupy positions relative to each other.
 #
 # VidVRD names its predicates `<verb>_<relation>`, and the *relation* decides:
@@ -54,10 +53,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
 # configurational, 17.3% coupled, 11.4% attributes, and the median clip holds
 # just 2 coupled instances.
 #
-# **This classification is a judgement, not a measurement.** It is laid out as
+# This classification is a judgement, not a measurement. It is laid out as
 # a table so it can be argued with and edited; the counts derived from it are
 # only as good as it is.
-# --------------------------------------------------------------------------
 
 PREDICATE_TIERS = {
     # One object's motion is defined against the other's changing position.
@@ -81,7 +79,7 @@ def predicate_tier(predicate):
     motion against a moving reference, so it counts as coupled even though
     `walk` alone would not.
 
-    `other` is the fall-through and is **dead on this dataset** -- 0 of 25,917
+    `other` is the fall-through and is dead on this dataset: 0 of 25,917
     relation instances reach it, which is the evidence that `PREDICATE_TIERS`
     covers VidVRD's vocabulary. It is kept so a new dataset does not get
     silently mis-tiered, and a non-zero `other` count is a signal to extend
@@ -123,7 +121,7 @@ def clip_stats(doc, window=8):
 
     `fill_frac` is the share of frames that carry no annotation and would
     therefore be invented by `--fill-annotations`. `mean_disp` is the summed
-    absolute corner displacement between **consecutive annotated** frames, so
+    absolute corner displacement between consecutive annotated frames, so
     it measures real motion and never the flat stretches fill would create.
     """
     import numpy as np
@@ -177,7 +175,7 @@ def clip_stats(doc, window=8):
 def window_nonlinearity(per_object, window=8):
     """How much of the motion a straight line already explains.
 
-    `EVAL.md` §4.9 measures the constraint this exists to screen for: linear
+    This screens for one constraint: linear
     interpolation is the *optimal* predictor of smooth motion, so a planner can
     only beat it where change is discrete. A clip that pans smoothly is
     unwinnable however much it moves.
@@ -213,31 +211,29 @@ def window_nonlinearity(per_object, window=8):
 
 
 def window_crossover(per_object, width, height, window=8):
-    """`EVAL.md` §4.2's criterion, per clip, from annotation alone.
+    """The window crossover criterion, per clip, from annotation alone.
 
     `mse_ratio < 1` is arithmetically unreachable while the quantisation floor
     exceeds the linear-interpolation baseline, however good the model is. Both
     sides are computable without a model, a canvas or a planner, so a clip can
     be judged before it is baked.
 
-    Returns `floor / baseline`. **Below 1 means the clip is winnable**; above 1
+    Returns `floor / baseline`. Below 1 means the clip is winnable; above 1
     means no representation at this bin resolution can beat the straight line
     at this window.
 
-    **What this ranks, stated plainly, because it is easy to misread.** The
-    quantisation floor is nearly constant across clips -- measured over 25
-    screened clips it spans **1.9x**, 14.6 to 27.5 -- while the linear baseline
-    spans **1575x**, 2.0 to 3084.5. So `floor / baseline` is dominated by the
-    denominator, and this criterion is in effect a ranking of **how non-linear a
-    clip's motion is**, not of how friendly it is to any particular
-    representation.
+    What this ranks: the quantisation floor varies little across clips, while
+    the linear baseline varies far more. So the denominator dominates
+    `floor / baseline`, and this criterion in effect ranks how non-linear the
+    motion of a clip is. It does not rank how well any particular
+    representation suits the clip.
 
-    That is correct by design rather than a defect: a clip is winnable exactly
+    This is correct by design: a clip is winnable exactly
     when the straight line is beatable, and the straight line is only beatable
     when the motion departs from it. But "winnable" is a statement about the
-    **clip**, and nothing here says a representation will actually win.
-    `SPEC.md` V38 records the same structure in `mse_ratio` itself, where the
-    numerator varies 5x against the denominator's 1575x.
+    clip, and nothing here says a representation will actually win.
+    `mse_ratio` has the same structure: its numerator varies much less
+    than its denominator.
 
     Everything is in the video's own pixels, with the decoder's 60x40 grid
     mapped onto them, so one bin here is one bin there. The floor comes from
@@ -284,7 +280,7 @@ def window_crossover(per_object, width, height, window=8):
             # the interior. They are therefore not measured on identical frame
             # sets, which an earlier comment here wrongly claimed. Measured
             # across 250 clips the difference is median 0.7%, p90 1.9%, max
-            # 6.0%, and it flips ZERO winnable/not verdicts -- so the code is
+            # 6.0%, and it flips ZERO winnable/not verdicts, so the code is
             # left alone and the claim is corrected instead.
             floor_boxes.extend(boxes_for(tracks, f))
         for step, frame in enumerate(run[1:-1], start=1):
@@ -306,10 +302,10 @@ def window_crossover(per_object, width, height, window=8):
 
 
 def provenance_header(window, n, filters):
-    """A comment header saying how a clip list was produced. `SPEC.md` V37.
+    """A comment header saying how a clip list was produced.
 
     `eval/datasets/clips/vidvrd_winnable_clips.txt` is 88 bare ids with no header, and the
-    current screen reproduces no window exactly -- w=12 gives 69, w=16 gives
+    current screen reproduces no window exactly: w=12 gives 69, w=16 gives
     86, w=20 gives 99, and the closest shares 80 of the 88. Its provenance is
     unrecoverable, and every planner number in the project was scored at
     window 8, which the list may never have been screened at. That cost a full
@@ -376,8 +372,7 @@ def main(argv=None):
                     help="minimum annotated frames")
     ap.add_argument("--min-nonlinearity", type=float, default=0.0,
                     help="minimum median non-linearity of the motion; a "
-                         "straight line already predicts anything below it "
-                         "(EVAL.md 4.9)")
+                         "straight line already predicts anything below it")
     ap.add_argument("--window", type=int, default=8,
                     help="window used for the non-linearity measure")
     ap.add_argument("--sort",
@@ -385,7 +380,7 @@ def main(argv=None):
                              "annotated", "structure"),
                     default="crossover",
                     help="ranking key. Default is the crossover ratio, which "
-                         "is EVAL.md 4.2's criterion computed directly: below "
+                         "is the window crossover criterion computed directly: below "
                          "1 the clip is winnable. Speed is the wrong axis "
                          "(Spearman with non-linearity only +0.59)")
     ap.add_argument("--min-structure", type=float, default=0.0,
@@ -489,7 +484,7 @@ def main(argv=None):
         os.makedirs(os.path.dirname(args.list) or ".", exist_ok=True)
         # The header is not decoration. A list without its window is not
         # interpretable, because the crossover criterion is a steep function
-        # of window size (SPEC V37).
+        # of window size.
         header = provenance_header(
             args.window, len(kept),
             {"no_fill_only": args.no_fill_only,

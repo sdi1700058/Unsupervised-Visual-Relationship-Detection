@@ -1,9 +1,9 @@
-# requirements.txt — Sherlock venv dependencies (TF 1.x stack, Python 3.6/3.7)
+# requirements.txt: Sherlock venv dependencies (TF 1.x stack, Python 3.6/3.7)
 #
 # TensorFlow 1.15.2 GPU constraints:
-#   - Python 3.5–3.7
+#   - Python 3.5-3.7
 #   - CUDA 10.0.x
-#   - cuDNN 7.4–7.6
+#   - cuDNN 7.4-7.6
 #
 # Numpy upper bound: TF 1.15 uses deprecated aliases (np.bool, np.int)
 # removed in numpy 1.24, causing runtime errors.

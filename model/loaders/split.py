@@ -1,24 +1,24 @@
 """Train, val and test by whole clip, chosen with `SPLIT=clip`.
 
-**The defect this closes.** `model/train/strips.py vidvrd()` cut its states 90/5/5 after
+The old `model/train/strips.py vidvrd()` cut its states 90/5/5 after
 `transitions.reshape(...)`, which puts every "before" state first and every
 "after" state second. Val therefore held the "after" frames of the last clips,
 and frame t+1 of one pair is frame t of the next pair in the same clip, so
 nearly every val state was also a training state. A val curve made that way
-says nothing about frames the model has not seen. Found 2026-10-03.
+says nothing about frames the model has not seen.
 
-**What this does instead.** Clips keep their load order. The last 5 per cent
+What this does instead. Clips keep their load order. The last 5 per cent
 go to test, the 5 per cent before them to val, and the rest to training, each
 at least one clip. Each split then holds the "before" states of its pairs
 followed by their "after" states, the same layout the old split used, so the
 number of states per pair and the batch make-up stay comparable.
 
-**Three ways to choose val and test.** The default keeps load order, as
+Three ways to choose val and test. The default keeps load order, as
 above. `SPLIT_GROUP`, with `SPLIT_VAL` and `SPLIT_TEST`, puts whole named
 groups in val and test. Two list files, `SPLIT_VAL_FILE` and
 `SPLIT_TEST_FILE`, each name the clips of one split.
 
-**What it does not do.** It does not choose the pairs. The caller passes the
+What it does not do. It does not choose the pairs. The caller passes the
 pairs `model.loaders.adjacency.sequential_pairs` made, so this split and
 `build_transitions` agree on which frames are one step apart, including under
 `STRICT_ADJACENCY=1`.
@@ -98,9 +98,9 @@ def assign_clips(frame_ids, fractions=(0.90, 0.05, 0.05), group=None,
 
     `group`, a regex such as `S[0-9]+`, keeps the clips whose names start
     with one match in one split, so that val and test show sessions that
-    training never saw. Added 2026-10-05: HA-ViD windows load in sorted name
-    order, and the val windows of the 2026-10-03 runs came from session S25,
-    which training also held. `val_groups` and `test_groups` name the
+    training never saw. HA-ViD windows load in sorted name
+    order, so a plain cut can put val windows in a session that training
+    also holds. `val_groups` and `test_groups` name the
     groups of val and test, because the largest HA-ViD session, S25, sorts
     second to last.
     """
@@ -135,7 +135,7 @@ def read_clip_list(path):
 def assign_clips_from_lists(frame_ids, val_clips, test_clips):
     """`{clip: "train" | "val" | "test"}` from two lists of clip ids.
 
-    Added 2026-10-30 for the official splits of SE and VidVRD. Every clip that
+    For the official splits of SE and VidVRD. Every clip that
     no list names goes to train. A clip in both lists, a listed clip that did
     not load, and an empty split each stop the run.
     """

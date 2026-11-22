@@ -2,8 +2,7 @@
 """Write the official val and test lists of SE and VidVRD.
 
 `model/train/strips.py` reads `SPLIT_VAL_FILE` and `SPLIT_TEST_FILE`. Each file
-is read by `read_clip_list` in `model/loaders/split.py`. The design is section
-2.2 of `workbench/notes/plans/2026-10-30-evaluation-design.md`.
+is read by `read_clip_list` in `model/loaders/split.py`.
 
 - SE: the test clips are the clips from SSv2 validation, as Migimatsu and
   Bohg 2022 did. The val clips are a seeded 15 % of the other clips.

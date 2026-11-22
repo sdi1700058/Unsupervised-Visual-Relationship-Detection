@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive the upstream latplan AMA3 pipeline.
 
-This is the paper-faithful method. The PDDL comes from the author's own lisp
+This is the paper-faithful method. The PDDL comes from Asai's own lisp
 code, not from our reimplementation, so a result here carries more weight
 than the pddl method does.
 
@@ -12,7 +12,7 @@ The chain, and where it departs from upstream ama3-planner.py:
     fast-downward.py          both files  -> a plan         (see below)
     replay_plan()             plan        -> latent trace   (see below)
 
-The two PDDL files come from the author's lisp, which is the part that
+The two PDDL files come from Asai's lisp, which is the part that
 matters for fidelity. The last two steps do not:
 
 - Upstream starts the planner through helper/fd-latest.sh, which shells out
@@ -24,7 +24,7 @@ matters for fidelity. The last two steps do not:
   wrote the add and delete sets, so replaying them is exact.
 
 The lisp binaries live under `UPSTREAM_LATPLAN` or `../latplan`
-(see `upstream_bridge.py`) and stay read-only (SPEC C14).
+(see `upstream_bridge.py`) and stay read-only.
 install_roswell.sh builds them.
 """
 
@@ -122,7 +122,7 @@ def call_fast_downward(domain, problem, out_dir, time_budget_s=600):
     Upstream wraps this in helper/fd-latest.sh, which shells out to
     planner-scripts/ relative to its own working directory and expects a
     checkout layout we do not have. What matters for fidelity is that the
-    PDDL comes from the author's lisp, not which script starts the planner,
+    PDDL comes from Asai's lisp, not which script starts the planner,
     so we call the binary ourselves with the same search configuration.
     The pddl planner has the same call. It deletes old plan files and checks
     the exit code.
@@ -171,10 +171,9 @@ def replay_plan(z_init, effects, indices):
 
 def _solve(z_init, z_goal, z_all, time_budget_s, out_dir, export=None, **_):
     # The two endpoints encode the same latent, so the empty plan is genuinely
-    # the shortest plan -- and it is not a planned window. `bfs.search` carries
-    # this guard and records what its absence cost: 108 of 385 recorded rows
-    # read `reachability=True` with `plan_length=0`, and one run reported
-    # "6 of 12 solved" where the true count of planned windows was zero.
+    # the shortest plan, and it is not a planned window. `bfs.search` carries
+    # this guard too. Without it, a run reports solved windows where the true
+    # count of planned windows is zero.
     # Returning before the domain is written also keeps this checkable without
     # an external planner installed.
     import numpy as _np

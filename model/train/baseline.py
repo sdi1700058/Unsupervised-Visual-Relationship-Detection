@@ -5,7 +5,7 @@ or trivial. This is the trivial model, scored the way the network scores
 itself (`model/losses.py`: Keras `binary_crossentropy` over the
 flattened state, prediction clipped to [1e-7, 1 - 1e-7], averaged over
 features and then over samples). A val curve under `val_BCE` here learned
-more than the average frame. Added 2026-10-03.
+more than the average frame.
 
 This module imports nothing from the `model` package, so it loads without TensorFlow.
 """
@@ -39,8 +39,6 @@ def bce_floor(states):
     of a video state still scores this. Clipped as the network clips its
     prediction, so a target of exactly 0 or 1 adds about 1e-07 and not 0.
     Works through the states in chunks of `CHUNK` rows to bound memory.
-    Added 2026-10-05, plan notes/plans/2026-10-04-overfit-viability.md
-    (archived, see workbench/ARCHIVE.md).
     """
     flat = states.reshape(len(states), -1)
     total = 0.0
@@ -57,7 +55,7 @@ def reconstruction_scores(states, reconstruction):
     """`{BCE, MSE}` of a reconstruction, scored as the network scores itself:
     the prediction clipped to [1e-7, 1 - 1e-7], averaged over features and
     then over states. Works through the states in chunks of `CHUNK` rows
-    to bound memory. Added 2026-10-06, to score the test clips."""
+    to bound memory. It scores the test clips."""
     x_flat = states.reshape(len(states), -1)
     y_flat = reconstruction.reshape(len(reconstruction), -1)
     bce_sum = 0.0

@@ -3,7 +3,7 @@
 # for each source and rule. Use it for long planner limits, where one array
 # task of plan_runs.sbatch would take too long.
 #
-#   sbatch --array=0-9 --export=ALL,DS=se,OUT=workbench/eval/pipeline/2026-11-01,PLANS=plans_10m,RULES="S1_action general_k2" \
+#   sbatch --array=0-9 --export=ALL,DS=se,OUT=workbench/eval/pipeline/<date>,PLANS=plans_10m,RULES="S1_action general_k2" \
 #          runs/eval/plan_runs_by_rule.sbatch
 #
 # Sources: rep1, rep2, rep3, oracle, random (seed 0). Task i takes source

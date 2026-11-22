@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Something-Else into VidVRD format: choose the clips, decode their frames.
 #
-# Plan workbench/notes/plans/2026-10-03-train-the-rungs.md, steps 1.2b and
-# 1.2c (archived, see workbench/ARCHIVE.md). Reads three 1.1 GB box files, so it runs here and not on a login node.
+# Reads three 1.1 GB box files, so it runs here and not on a login node.
 # The template list comes from
 #   python3 workbench/scripts/analysis/something_else_relations.py \
 #       --flipping-templates workbench/scripts/train/rung_ids/se-flip-templates.txt
@@ -10,11 +9,10 @@
 #   sbatch runs/data/convert_something_else.sbatch
 #
 # ONLY     a file of clip ids. The conversion takes exactly these, and
-#          --count and --seed are ignored. A SEED DOES NOT MAKE THIS
-#          REPEATABLE: a check added on 2026-10-03, which refuses a clip
-#          listing one frame twice, moved the usable pool from 37,000 to
-#          36,759, and the seeded sample of the new pool shared NOT ONE clip
-#          with the old one, measured on job 47390003. Any rerun that has to
+#          --count and --seed are ignored. A seed does not make this
+#          repeatable: a change to the filters changes the usable pool, and
+#          the seeded sample of a new pool can share no clip with the old
+#          one. Any rerun that has to
 #          land on the clips a run already trained on passes them here.
 # IDS_OUT  where the chosen ids go, default the 250-clip list.
 #SBATCH --job-name=convert-se

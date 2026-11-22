@@ -92,7 +92,7 @@ def run_window(export_path, init_idx, goal_idx, out_dir, solve,
 
     # The same count taken from the annotations. When it is 0 the objects
     # stand still, linear interpolation is exact, and `mse_ratio` divides by
-    # noise -- the window cannot separate a good model from a bad one and has
+    # noise: the window cannot separate a good model from a bad one and has
     # to be dropped when the results are aggregated.
     moving_gt = moving_gt_steps(export.gt_boxes[init_idx:goal_idx + 1])
     if moving_gt == 0:
@@ -114,18 +114,17 @@ def run_window(export_path, init_idx, goal_idx, out_dir, solve,
 
         # `floor_ratio` beside `mse_ratio`, because the two answer different
         # questions and only the second is stable across clips: the linear
-        # baseline spans 1575x across screened clips where the quantisation
-        # floor spans 1.9x, so mse_ratio reports the clip and floor_ratio
-        # reports the representation (SPEC V38).
+        # baseline varies far more across clips than the quantisation floor
+        # does, so mse_ratio reports the clip and floor_ratio
+        # reports the representation.
         try:
             from metrics.box_geometry import (
                 DEFAULT_BINS_X, DEFAULT_BINS_Y, round_trip_error)
             from planner.plan_score import floor_ratio
             # The export's own bin count, not the decoder's. `floor_ratio` is
-            # documented as "how close to the best achievable AT THIS BIN
-            # RESOLUTION", so a coarse-binned oracle has to be divided by its
-            # own floor. On `eval/exports/oracle-real-5005-b16.npz` the two
-            # differ by 335.07 against 19.94. An export that records no bins
+            # documented as "how close to the best achievable at this bin
+            # resolution", so a coarse-binned oracle has to be divided by its
+            # own floor. An export that records no bins
             # was written by a trained model, whose decoder is fixed at
             # `model/latents/decode.py`'s PICSIZE // 5, so the default is right there.
             bins_x = export.bins_x if export.bins_x else DEFAULT_BINS_X

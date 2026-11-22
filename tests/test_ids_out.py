@@ -1,13 +1,8 @@
 #!/usr/bin/env python3
 """A converter must not silently overwrite an ids list it did not write.
 
-WHY THIS EXISTS. `notes/OPEN-ISSUES.md` (archived, see workbench/ARCHIVE.md) I28. Two TRACKED ids files were lost
-this way inside six days, each time by a rerun whose `--ids-out` pointed at a
-list somebody else had made:
-
-  2026-10-06  scripts/train/rung_ids/kit3d-roles.txt   restored by the author, by hand
-  2026-10-11  scripts/train/rung_ids/se-250clips.txt   238 wrong ids sat in the working
-                                            tree until a session noticed
+Two tracked ids files were lost this way, each time by a rerun whose
+`--ids-out` pointed at a list that somebody else had made.
 
 Neither run failed. Both wrote a perfectly good file over a perfectly good
 file, and the only reason nothing broke is that nothing happened to read the

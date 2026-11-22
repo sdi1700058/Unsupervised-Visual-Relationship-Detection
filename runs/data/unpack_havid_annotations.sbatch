@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# unpack_havid_annotations.sbatch — HA-ViD's annotations only, no images
+# unpack_havid_annotations.sbatch: HA-ViD's annotations only, no images
 #
 #   sbatch --job-name=havid-ann runs/data/unpack_havid_annotations.sbatch
 #
-# WHY. ObjectDetection.zip is 117,591,123,942 bytes and holds two STORED
+# ObjectDetection.zip is 117,591,123,942 bytes and holds two stored
 # zips, data/train.zip and data/val.zip, which hold PNG frames and a JSON
 # annotation file each. Stored members can be opened in place, so this reads
 # the inner central directories and extracts only what is not an image. From

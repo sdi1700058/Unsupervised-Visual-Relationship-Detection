@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# planner/install_fd.sh — bootstrap Fast Downward for SPEC §T H2.
+# planner/install_fd.sh: build Fast Downward.
 #
-# FD is required by planner/plan_video.py (§T H1). Upstream
-# /home/panoslat/Dev/Thesis/FOSAE/latplan/downward/ is empty (git submodule
-# not initialized) and is C14 read-only, so we build our own copy out of git.
+# planner/plan_video.py needs FD. The upstream folder
+# latplan/downward/ is empty (git submodule
+# not initialized) and stays read-only, so we build our own copy out of git.
 #
 # Builds under data/deps/fast-downward/ (gitignored via data/*), where
 # planner/pddl/planner.py:find_fast_downward looks for it. On Sherlock, run it
@@ -12,18 +12,17 @@
 # Requires: cmake, gcc/g++ (≥7), python3, git.
 #
 # Usage
-# -----
 #   bash planner/install_fd.sh              # builds w/ default release profile
 #   FORCE=1 bash planner/install_fd.sh      # rebuild even if binary present
 #
-# Gate: SPEC §P H2 — after run, expect `fast-downward.py --help | head -1`
-# non-empty.
+# Check: after the run, `fast-downward.py --help | head -1` prints a
+# line that is not empty.
 
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FD_URL="https://github.com/aibasel/downward.git"
-FD_TAG="${FD_TAG:-release-24.06.0}"   # tagged release, pins reproducibility per V15
+FD_TAG="${FD_TAG:-release-24.06.0}"   # tagged release, for a reproducible build
 
 DEPS_DIR="${PROJECT_DIR}/data/deps"
 FD_DIR="${DEPS_DIR}/fast-downward"

@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""The position oracle. DEPRECATED 2026-09-07 -- kept because three pipelines
+"""The position oracle. Deprecated: kept because three pipelines
 still call it.
 
-**What it is.** Builds a planner export whose latents are ground-truth
+What it is. Builds a planner export whose latents are ground-truth
 bounding boxes, quantised. That answers "could a classical planner do frame
 interpolation from a binary state at all", which is a ceiling on the *planner*.
 
-**Why it is deprecated.** The supervisors asked for an oracle of the
-**relations**, not of the positions -- "έστω πως το FOSAE παρήγαγε τις ιδανικές
+Why it is deprecated. The supervisors asked for an oracle of the
+relations, not of the positions: "έστω πως το FOSAE παρήγαγε τις ιδανικές
 σχέσεις, τί θα έβγαζε το planning". That is
 `planner/relation_oracle.py`. This one answers a question nobody asked,
 and having two things called "the oracle" was actively confusing.
 
-**Why it is still here rather than deleted.** Three pipelines build their
+Why it is still here rather than deleted. Three pipelines build their
 oracle exports with it and would break:
 
     runs/experiments/M_evaluation_methods/build_oracle_dataset.sh
@@ -22,8 +22,8 @@ oracle exports with it and would break:
 Moving those onto the relation oracle is a real change to what they measure,
 not a path edit, so it is a decision rather than a refactor.
 
-**Do not add callers.** The geometry and the per-dataset box readers this uses
-live in `metrics/box_geometry.py`, which is not deprecated -- those are
+Do not add callers. The geometry and the per-dataset box readers this uses
+live in `metrics/box_geometry.py`, which is not deprecated: those are
 used throughout and were only ever called "oracle" by accident of file name.
 
     python3 planner/position_oracle.py <annotation.json> \
@@ -75,12 +75,10 @@ def build_export(boxes, out_path, bins_x=DEFAULT_BINS_X,
         "n_bits": np.int64(latents.shape[1]),
         "model_name": np.str_(f"oracle-bins{bins_x}x{bins_y}"),
         # The bin count travels with the export, because the quantisation
-        # floor is a property of the encoding and not of the canvas. Before
-        # this was written, `planner/harness.py` computed the floor at the
-        # decoder's 60x40 whatever the export used, so `floor_ratio` on
-        # `eval/exports/oracle-real-5005-b16.npz` would have divided a
-        # 16x16 error by a 60x40 floor: 335.07 against 19.94, a factor of
-        # 16.8. A reader of `model_name` can see the bins; arithmetic cannot.
+        # floor is a property of the encoding and not of the canvas. Without
+        # it, `planner/harness.py` would compute the floor at the decoder's
+        # 60x40 whatever the export used. A reader of `model_name` can see the
+        # bins, but arithmetic cannot.
         "bins_x": np.int64(bins_x),
         "bins_y": np.int64(bins_y),
         "encoding": np.str_(encoding),
@@ -126,7 +124,7 @@ def main(argv=None):
                     default="onehot",
                     help="positional code. onehot matches model/latents/decode.py; "
                          "binary is far narrower and gives an action a "
-                         "repeatable effect far more often (EVAL.md)")
+                         "repeatable effect far more often")
     ap.add_argument("--something-else", action="store_true",
                     help="read the source as a Something-Else annotation file "
                          "rather than a VidVRD one")

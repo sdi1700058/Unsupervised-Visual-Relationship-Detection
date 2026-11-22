@@ -1,4 +1,4 @@
-"""The official val and test lists of SE and VidVRD. Added 2026-10-30."""
+"""The official val and test lists of SE and VidVRD."""
 
 import importlib.util
 import os

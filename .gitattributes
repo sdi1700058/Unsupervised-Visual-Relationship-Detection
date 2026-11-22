@@ -1,6 +1,4 @@
-# ============================================================
-# Text files — normalise line endings to LF in the repo
-# ============================================================
+# Text files: normalise line endings to LF in the repo
 *.py        text eol=lf
 *.sh        text eol=lf
 *.md        text eol=lf
@@ -12,11 +10,9 @@
 *.awk       text eol=lf
 *.ros       text eol=lf
 Makefile    text eol=lf
-# SVG is XML — store as text
+# SVG is XML: store as text
 *.svg       text eol=lf
-# ============================================================
-# Binary blobs — plain binary, NOT Git LFS
-# ============================================================
+# Binary blobs: plain binary, NOT Git LFS
 # LFS was declared here and never used. No LFS server was ever configured, and
 # Sherlock has no git-lfs at all, so every export it committed went in as raw
 # bytes. Locally the filter then rewrote those same bytes into a 131-byte

@@ -5,7 +5,7 @@
 # evaluate.sbatch and their files stay as they are.
 #
 #   sbatch -J ivt-only-vidvrd \
-#       --export=ALL,DS=vidvrd,OUT=workbench/eval/pipeline/2026-11-01 \
+#       --export=ALL,DS=vidvrd,OUT=workbench/eval/pipeline/<date> \
 #       runs/eval/ivt_only.sbatch
 #
 # Inputs:
@@ -14,11 +14,11 @@
 # The job reads OUT/DS/runs.txt and OUT/DS/sources/random_seed0.npz, which
 # evaluate.sbatch wrote. The command lines are those of evaluate.sbatch.
 #
-# WHY THESE LIMITS. Measured on 2026-11-04 on VidVRD, with the one search
+# Why these limits: measured on VidVRD, with the one search
 # of the class table in metrics/ivt_eval.py: 0.013 s for each frame row of
 # the package. One source has 8 predictors and 50490 frame rows for each
 # predictor, so about 1.5 h. 4 h gives a margin of more than 2. Four VidVRD
-# sources used 25 GB together (MaxRSS of job 51132104), so 40 GB.
+# sources used 25 GB together, so 40 GB.
 # Optional: SOURCES, a subset of "rep1 rep2 rep3 random" (the default).
 #SBATCH --job-name=ivt-only
 #SBATCH --partition=normal

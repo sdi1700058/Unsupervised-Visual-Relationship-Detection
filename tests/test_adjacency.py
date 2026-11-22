@@ -2,15 +2,15 @@
 
 `build_transitions` paired frame `i` with frame `i+1` in the loaded array and
 compared only the video id, never the frame number. Both video loaders skip
-frames in silence -- a missing jpg, an empty annotation -- so every skip turned
+frames in silence: a missing jpg, an empty annotation, so every skip turned
 into an "adjacent" pair.
 
-Measured on the production configuration, 30fps, mo3, p8, 60 videos: **45 of
-4,335 emitted transitions span 16 to 271 real frames**, up to nine seconds, as
+Measured on the production configuration, 30fps, mo3, p8, 60 videos: 45 of
+4,335 emitted transitions span 16 to 271 real frames, up to nine seconds, as
 a single action step. At 3fps every transition spans ten. FOSAE's action model
 assumes one step, so the assumption was being violated without a word.
 
-Decided 2026-09-06: **count always, refuse only under `STRICT_ADJACENCY=1`.**
+The rule: count always, refuse only under `STRICT_ADJACENCY=1`.
 Existing runs reproduce by default so the measurements stay comparable, new
 runs can be clean, and the export records which it was.
 

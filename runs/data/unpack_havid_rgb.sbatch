@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 #
-# unpack_havid_rgb.sbatch — unpack HA-ViD's 3,222 videos and read every frame rate
+# unpack_havid_rgb.sbatch: unpack HA-ViD's 3,222 videos and read every frame rate
 #
 #   sbatch --job-name=havid-rgb runs/data/unpack_havid_rgb.sbatch
 #
-# WHY. Axis 2 of THE-TABLE asks whether the frames are measurably on disk.
-# HAViD_rgb.zip passed its CRC on 2026-09-30, Slurm 46146634. This unpacks it,
+# HAViD_rgb.zip passed its CRC check. This unpacks it,
 # checks the copy against the archive, and writes each video's frame rate and
 # decoded frame count, because the action timestamps are frame numbers and
 # one sample video read 15 fps.

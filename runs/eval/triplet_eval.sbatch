@@ -2,16 +2,16 @@
 # Triplet mAP of the four rungs, in parallel, in one job.
 #
 # One task for each rung (SE, KIT, HA-ViD, VidVRD), all into one directory.
-# KIT takes 41 s and 0.57 GB (2026-10-25), so 30 minutes and 4 GB are ample.
+# KIT takes 41 s and 0.57 GB, so 30 minutes and 4 GB are ample.
 # srun uses --export=ALL, because an interactive allocation exports nothing.
 #
-#   sbatch --export=ALL,OUT=workbench/eval/triplet/2026-10-25 \
+#   sbatch --export=ALL,OUT=workbench/eval/triplet/<date> \
 #          runs/eval/triplet_eval.sbatch
 #
 # Inside an allocation with at least 4 CPUs, the same file runs as four
 # steps of that allocation, with no new job:
 #
-#   SLURM_SUBMIT_DIR=$PWD OUT=workbench/eval/triplet/2026-10-25 \
+#   SLURM_SUBMIT_DIR=$PWD OUT=workbench/eval/triplet/<date> \
 #       bash runs/eval/triplet_eval.sbatch
 #
 # Inputs:

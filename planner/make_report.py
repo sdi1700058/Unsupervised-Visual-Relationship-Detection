@@ -10,7 +10,7 @@ it.
     python3 planner/make_report.py eval/planner/<run>
     python3 planner/make_report.py eval/planner/*/ --index
 
-Standard library only — no matplotlib, no numpy, no network. The chart is
+Standard library only: no matplotlib, no numpy, no network. The chart is
 inline SVG written by hand, so the page opens anywhere and the script runs on
 Sherlock's Python 3.6 as readily as here.
 """
@@ -71,8 +71,8 @@ def _window_of(rows):
 
     `goal - init + 1` frames per window. Nothing in a report used to say which
     window produced it, so a reader could not tell a current result from a
-    superseded one -- and 45 of the 87 run directories on disk are scored at
-    window 8, which `SPEC.md` V37 established is the wrong window for these
+    superseded one, and 45 of the 87 run directories on disk are scored at
+    window 8, the wrong window for these
     clips. Returns None rather than guessing when the columns are absent.
     """
     for r in rows:
@@ -84,16 +84,16 @@ def _window_of(rows):
 
 
 # The window these clips were screened at. A run at any other window is
-# measuring something the selection never promised (SPEC V37).
+# measuring something the selection never promised.
 SCREENING_WINDOW = 16
 
 
 def summarise(rows, min_motion=6):
     """Reduce a run to the numbers worth stating, and a verdict.
 
-    Only windows the planner solved **and** whose annotated boxes actually
+    Only windows the planner solved and whose annotated boxes actually
     move are scored: a window where nothing moves has a near-zero baseline, so
-    its ratio is noise rather than signal (`EVAL.md` §4.8).
+    its ratio is noise rather than signal.
     """
     missing = _missing_columns(rows)
     window = _window_of(rows)
@@ -279,17 +279,17 @@ def _cards(s):
         card("baseline", fmt(s["baseline_mse"])),
         card("IoU", "%s / %s" % (fmt(s["planner_iou"], "%.3f"),
                                  fmt(s["baseline_iou"], "%.3f"))),
-        # SPEC V33. A fallback means the planner reached a latent the encoder
+        # A fallback means the planner reached a latent the encoder
         # never emitted, so that window's boxes came from the Hamming-nearest
         # observed frame rather than a real decode. Measured on identical
         # frames, the oracle produces 0.0 per window and a trained FOSAE 5.5
-        # of roughly 6 -- so a high count means the run is measuring the
+        # of roughly 6, so a high count means the run is measuring the
         # fallback, not the model. It belongs beside the ratio, not buried in
         # the per-window table.
         card("fallbacks / window", fmt(s["fallbacks_per_window"], "%.1f")),
-        # SPEC V37. A report that does not say which window produced it cannot
+        # A report that does not say which window produced it cannot
         # be told apart from a superseded one.
-        # SPEC V38. mse_ratio measures the clip; this measures the
+        # mse_ratio measures the clip, and this measures the
         # representation. Both, because they answer different questions.
         card("x the floor", fmt(s.get("floor_ratio"), "%.2f")),
         card("window", "n/a" if s.get("window") is None else s["window"]),

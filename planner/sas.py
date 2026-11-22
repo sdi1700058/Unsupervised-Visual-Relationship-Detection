@@ -34,8 +34,7 @@ def operator_block(operators):
     """The operator part of a SAS file, the same for every task of a setup.
 
     The AMA1 operators of KIT fill about 141 MB, so a caller makes this text
-    once for each setup and passes it to `write_sas` (plan review,
-    2026-10-31, measured).
+    once for each setup and passes it to `write_sas`.
     """
     lines = [str(len(operators))]
     for k, op in enumerate(operators):

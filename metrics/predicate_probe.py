@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""M1 — does the latent encode the relations, and are they readable?
+"""M1: does the latent encode the relations, and are they readable?
 
-**The gap this closes.** The thesis is called *Video Visual Relationship
+The thesis is called *Video Visual Relationship
 Detection for Planning, from real world data*. Everything measured so far
-scores **planning**: `mse_ratio`, the quantisation floor, action-effect
-consistency. Nothing measures **relationship detection**. A reader could
+scores planning: `mse_ratio`, the quantisation floor, action-effect
+consistency. Nothing measures relationship detection. A reader could
 finish the evaluation chapter without learning whether FOSAE's predicates
 correspond to any relation a person would name.
 
@@ -14,56 +14,52 @@ pair and per frame range, the predicates that hold::
     {"subject_tid": 0, "object_tid": 1, "predicate": "chase",
      "begin_fid": 0, "end_fid": 30}
 
-So the question becomes a standard representation-probing protocol: **fit a
-probe from the binary latent to the human labels and see what comes out.**
+So the question becomes a standard representation-probing protocol: fit a
+probe from the binary latent to the human labels and see what comes out.
 
-Two probes, and the pair is the point
--------------------------------------
+Two probes
+----------
 
-======================  ===========================================
-`ridge_probe`           a **linear** map. High means the relation is
+`ridge_probe`           a linear map. High means the relation is
                         *expressed* in the code: readable by the kind of
                         simple downstream reader a planner amounts to.
 `knn_probe`             Hamming-nearest neighbours. High means the relation
                         is *present* in the code, however tangled.
-======================  ===========================================
 
-Low linear with high kNN is the interesting outcome, not a failure: the
-relation is there but the code does not surface it. That is a weaker claim
-than "FOSAE learned the relation", and stating it precisely is worth more than
-a single number.
+Low linear with high kNN means that the relation is in the code but the code
+does not surface it. That is a weaker claim than "FOSAE learned the
+relation".
 
 Three controls, without which the numbers mean nothing
 ------------------------------------------------------
 
-- **prior** — predict each predicate's base rate. VidVRD predicates are very
+- prior: predict each predicate's base rate. VidVRD predicates are very
   imbalanced, so a probe that learns nothing still beats chance.
-- **shuffled** — the identical probe on latents permuted across the dataset.
+- shuffled: the identical probe on latents permuted across the dataset.
   This keeps the label prior AND the object-pair identity and removes only the
   representation.
-- **control task** — Hewitt & Liang 2019 (`RELATED_WORK.md` N2): random labels
+- control task: Hewitt & Liang 2019: random labels
   fixed per latent *type*, which *"can only be learned by the probe itself"*.
-  **selectivity** = probe minus control task, and it answers the objection the
+  selectivity = probe minus control task, and it answers the objection the
   other two cannot: *is the probe simply expressive enough to fit anything?*
-  Measured 0.039 on the oracle dataset, giving selectivity +0.078 — the ridge
-  probe has almost no memorisation capacity, so its failure to beat the prior
-  is a fact about the representation and not about a badly-chosen probe.
+  On the oracle dataset the control task scores low, so the ridge probe has
+  almost no memorisation capacity. A failure to beat the prior is then a
+  fact about the representation.
 
-**The bar is `max(prior, shuffled)`, and it is usually the prior.** Measured
-on 20 clips: the shuffled control scored 0.076 while the prior scored 0.119 —
-scrambled latents are *worse* than no latent, because they are active noise.
-Beating them proves nothing. The shuffled control still earns its place, as
-what separates "the latent helped" from "the pair identity helped".
+The bar is `max(prior, shuffled)`, and it is usually the prior. The shuffled
+control can score below the prior: scrambled latents are worse than no latent,
+because they are active noise. Beating them proves nothing. The shuffled
+control still separates "the latent helped" from "the pair identity helped".
 
 Scored by average precision per predicate, macro-averaged, because the labels
 are multi-label and heavily imbalanced.
 
-**Hold out whole clips, and use several.** `probe_export` splits one clip
+Hold out whole clips, and use several. `probe_export` splits one clip
 temporally and is kept only for inspecting a single clip; within one clip many
 predicates never change, so the probe and its control both saturate near 1.000
 and the number is meaningless. `probe_corpus` is the real protocol, and
 holding out whole clips also matches how the video-relation literature reports
-mAP (`RELATED_WORK.md` section B).
+mAP.
 
 numpy and the standard library only, so it runs on Sherlock's Python 3.6.
 
@@ -76,7 +72,6 @@ Reading the result
 
 `lift = ridge_mAP - max(prior_mAP, shuffled_mAP)`.
 
-======================  ===========================================
 lift <= 0.02            the latent carries no relational information a linear
                         reader can use. If `knn_mAP` clears the bar while
                         this does not, the relations are PRESENT but not
@@ -84,24 +79,12 @@ lift <= 0.02            the latent carries no relational information a linear
 0.02 < lift < 0.10      weak but real.
 lift >= 0.10            the latent carries relations a linear reader can
                         recover.
-======================  ===========================================
 
-First result, 2026-08-30 — **oracle** latents, 20 screened clips, 6 held out,
-58 predicates of which 24 scoreable::
-
-    linear probe      0.116
-    kNN probe         0.118
-    shuffled control  0.076
-    label prior       0.119
-    control task      0.039
-    lift             -0.003
-    selectivity      +0.078
-
-A code built from **ground-truth boxes** carries no readable information about
-VidVRD's relation labels. That is a statement about the dataset rather than
-about FOSAE: predicates such as `play`, `chase` and `touch` are not determined
-by where the boxes are in a single frame, so no purely positional
-representation can recover them, however perfect. It is a ceiling, and every
+On oracle latents, built from ground-truth boxes, the linear probe did not
+beat the label prior. This is a fact of the dataset and not of FOSAE:
+predicates such as `play`, `chase` and `touch` do not follow from where the
+boxes are in a single frame, so no purely positional representation can
+recover them, however perfect. The oracle result is a ceiling, and every
 positional model sits under it.
 """
 
@@ -135,7 +118,7 @@ def relation_labels(ann_path, num_objs=3):
     object as slot *i* in the latent. Both key on `tid`; ordering by per-frame
     area would make the two disagree whenever two objects' areas crossed.
 
-    `end_fid` is treated as **exclusive**, matching the VidVRD toolkit.
+    `end_fid` is treated as exclusive, matching the VidVRD toolkit.
     """
     with open(ann_path) as f:
         doc = json.load(f)
@@ -207,7 +190,7 @@ def average_precision(y_true, scores):
     the AP. This is the rule of `metrics.frame_eval.average_precision`. The
     module does not import it, because `frame_eval` imports this module.
     None when the label has only one class present, because AP is undefined
-    there rather than zero (`SPEC.md` V29).
+    there rather than zero.
     """
     y = np.asarray(y_true, dtype=np.float64).reshape(-1) > 0
     s = np.asarray(scores, dtype=np.float64).reshape(-1)
@@ -228,7 +211,7 @@ def ridge_probe(X_train, y_train, X_test, alpha=1.0):
     """Least squares with an L2 penalty, solved in closed form.
 
     A *linear* probe on purpose. The question is not "can any model recover
-    the relation" — that is `knn_probe` — but "is the relation expressed in a
+    the relation": that is `knn_probe`, but "is the relation expressed in a
     form a simple reader can use", which is what a planning front end is.
 
     Closed form rather than gradient descent so the result is deterministic
@@ -274,12 +257,11 @@ def knn_neighbours(X_train, X_test, k=5):
     """Indices of the k nearest training rows for each test row.
 
     Split out from `knn_probe` because the neighbours depend only on the
-    features, never on the label. Recomputing them per predicate made the
-    dataset probe run for over ten minutes on twenty clips; with 130 predicates
-    that is 130 identical distance matrices.
+    features, never on the label. Recomputing them for each predicate makes
+    the same distance matrix once per predicate, which is slow on a corpus.
 
     Distance is Euclidean, which on binary codes is monotone in Hamming
-    distance — the same quantity `Export.boxes_for` falls back on, so a high
+    distance: the same quantity `Export.boxes_for` falls back on, so a high
     score says the information is reachable the way the pipeline already
     reaches for it.
     """
@@ -319,13 +301,13 @@ def knn_probe(X_train, y_train, X_test, k=5, neighbours=None):
 def control_task_labels(latents, base_rate=0.3, seed=0):
     """Hewitt & Liang's control task: random labels, fixed per latent *type*.
 
-    `RELATED_WORK.md` N2. Their construction associates *"word types with
-    random outputs"*, so the task *"can only be learned by the probe itself"*
-    — any score on it is the probe's own memorisation capacity rather than
-    anything the representation supplied. Their **selectivity** is probe
+    Hewitt & Liang 2019. Their construction associates *"word types with
+    random outputs"*, so the task *"can only be learned by the probe itself"*:
+    any score on it is the probe's own memorisation capacity rather than
+    anything the representation supplied. Their selectivity is probe
     accuracy minus control accuracy.
 
-    The analogue of a word type here is a **distinct latent code**, so
+    The analogue of a word type here is a distinct latent code, so
     identical codes must receive identical labels. Assigning per row instead
     would make the task unlearnable by construction and selectivity would be
     high for the wrong reason.
@@ -333,12 +315,9 @@ def control_task_labels(latents, base_rate=0.3, seed=0):
     This is NOT the same as `probe_corpus`'s shuffled control, and neither
     substitutes for the other:
 
-    ========================  =============  ==================================
     control                   randomises     isolates
-    ========================  =============  ==================================
     control task (this)       the labels     the probe's memorisation capacity
     shuffled latents          the code       the representation's contribution
-    ========================  =============  ==================================
     """
     z = np.asarray(latents)
     z = z.reshape(len(z), -1)
@@ -432,19 +411,17 @@ def probe_export(latents, labels, test_frac=0.3, k=5, seed=0):
 
 
 def probe_corpus(clips, k=5, test_frac=0.3, seed=0):
-    """Probe across many clips, holding whole clips out. **Prefer this.**
+    """Probe across many clips, holding whole clips out. Prefer this.
 
-    Running the single-clip version first was worth it, because it produced a
-    finding about the measurement rather than about the model: within one clip
-    the linear probe and its shuffled control both scored 1.000 on five of
-    eight clips. 16% of VidVRD relation instances span their whole clip, and
-    within the short test half of a short clip many more are effectively
-    constant — so there was nothing to predict and the probe was reading a
-    label that never changed.
+    Within one clip the linear probe and its shuffled control can both score
+    1.000. 16% of VidVRD relation instances span their whole clip, and within
+    the short test half of a short clip many more are in effect constant, so
+    there is nothing to predict and the probe reads a label that never
+    changes.
 
-    Holding out whole **clips** removes that failure and is also the protocol
-    the video-relation literature uses (mAP over a dataset, `RELATED_WORK.md`
-    section B), which makes the number comparable rather than bespoke.
+    Holding out whole clips removes that failure and is also the protocol
+    the video-relation literature uses (mAP over a dataset), which makes the
+    number comparable rather than bespoke.
 
     `clips` is a sequence of `(latents, Labels)` pairs.
     """
@@ -495,7 +472,7 @@ def probe_corpus(clips, k=5, test_frac=0.3, seed=0):
         raise SystemExit("need at least two clips to hold one out")
 
     # The control keeps the label prior and the pair identity, and permutes
-    # only the latent columns -- across the whole dataset, so a clip's own
+    # only the latent columns: across the whole dataset, so a clip's own
     # latents cannot survive in place.
     n_z = X.shape[1] - (max_slots * (max_slots - 1))
     X_shuf = X.copy()
@@ -508,7 +485,7 @@ def probe_corpus(clips, k=5, test_frac=0.3, seed=0):
     nbr = knn_neighbours(X[train], X[test], k)
 
     # Hewitt & Liang's control task, one per predicate at that predicate's own
-    # base rate so the comparison is like for like (RELATED_WORK N2).
+    # base rate so the comparison is like for like.
     Y_ctrl = np.zeros_like(Y)
     for c in range(Y.shape[1]):
         rate = float(Y[:, c].mean())
@@ -565,15 +542,14 @@ def probe_corpus(clips, k=5, test_frac=0.3, seed=0):
 def verdict(summary):
     """One sentence, against the HARDER of the two controls.
 
-    The shuffled control alone is too easy, and the first dataset run showed
-    why: scrambled latents scored 0.076 while simply predicting each
-    predicate's base rate scored 0.119. Latents permuted across the dataset are
+    The shuffled control alone is too easy: it can score below a prediction of
+    the base rate of each predicate. Latents permuted across the dataset are
     worse than no latent at all, because they are active noise. Beating them
     is not evidence of anything.
 
     So the baseline is `max(prior, shuffled)`. The shuffled control still
-    earns its place — it is what separates "the latent helped" from "the pair
-    identity helped" — but it is a floor, not the bar.
+    earns its place: it is what separates "the latent helped" from "the pair
+    identity helped", but it is a floor, not the bar.
     """
     ridge = summary.get("ridge_mAP")
     if ridge is None:
@@ -645,7 +621,7 @@ def main(argv=None):
     ap.add_argument("export", nargs="+",
                     help="planner export npz files holding `latents`. With "
                          "more than one, whole clips are held out, which is "
-                         "the protocol to prefer -- see `probe_corpus`.")
+                         "the protocol to prefer: see `probe_corpus`.")
     ap.add_argument("--annotation", required=True, nargs="+",
                     help="the VidVRD annotation json for each export, in the "
                          "same order")

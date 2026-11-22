@@ -1,26 +1,26 @@
 """Which frame pairs are one step apart, and how many are not.
 
-**The defect this exists to close.** `build_transitions` paired frame `i` with
-frame `i+1` **in the loaded array** and compared only the video id, never the
-frame number. Both video loaders skip frames in silence -- a missing jpg, an
-empty annotation -- so every skip became an "adjacent" pair.
+The old `build_transitions` paired frame `i` with
+frame `i+1` in the loaded array and compared only the video id, never the
+frame number. Both video loaders skip frames in silence: a missing jpg, an
+empty annotation, so every skip became an "adjacent" pair.
 
-Measured on the production configuration, 30fps, mo3, p8, 60 videos: **45 of
-4,335 emitted transitions span 16 to 271 real frames**, up to nine seconds, as
+Measured on the production configuration, 30fps, mo3, p8, 60 videos: 45 of
+4,335 emitted transitions span 16 to 271 real frames, up to nine seconds, as
 one action step. At 3fps every transition spans ten frames, because only one
 annotated frame in ten has a matching file. FOSAE's action model assumes a
 transition is one step, and the assumption was being broken without a word.
 
-**What was decided, 2026-09-06.** Count always; refuse only under
+The rule: count always, and refuse only under
 `STRICT_ADJACENCY=1`. The default therefore reproduces every existing run
 exactly, so measurements stay comparable, while the loss stops being invisible.
 A clean run is available by setting the variable, and the counts go into the
 export so nobody has to guess which was which.
 
-**What is deliberately not refused.** A pair whose frame numbers cannot be
+ A pair whose frame numbers cannot be
 parsed is kept even under `STRICT_ADJACENCY=1`, and counted as `unknown_gap`.
 Refusing on ignorance would silently discard whole datasets whose ids are
-formatted differently, which is the same disease with the opposite sign.
+formatted differently, which is the same fault with the opposite sign.
 
 This module imports nothing from the `model` package, so it can be read without the
 training stack. Standard library only, Python 3.6 clean.
@@ -33,7 +33,7 @@ def parse_frame_id(frame_id):
     """`(video, frame_number)` from a frame id, number `None` if unreadable.
 
     VidVRD writes `<video>/<NNNNNN>` and Action Genome writes
-    `<vid>.mp4/<NNNNNN>.png`, so the split is on the **last** slash and the
+    `<vid>.mp4/<NNNNNN>.png`, so the split is on the last slash and the
     number is whatever leading digits follow it.
     """
     text = str(frame_id)

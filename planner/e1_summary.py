@@ -1,26 +1,20 @@
 #!/usr/bin/env python3
 """Summarise the two arms of E1 and state what the comparison supports.
 
-**Why this is a module and not a heredoc.** The first version lived inline in
-`experiments/E1_structure/score_local.sh` and it reported the opposite of what
-the data said. Structured reached 80 of 80 windows; unstructured reached 4 of
-58. The summary compared the two median errors as though they described
-comparable samples, found unstructured lower, and printed *"structure does not
-predict plannability"*. Those 4 windows are the only ones the unstructured
-planner could reach at all, so they are the easiest 7% of its dataset, measured
-against the whole of the other arm.
-
-It also mis-stated the counts as 160 and 116, which were **rows**: one window
-scored by each of two planners.
+A plain comparison of the two median errors treats the two arms as
+comparable samples. They are not when one arm reaches only a few of its
+windows: those are the easiest windows of its dataset, measured against the
+whole of the other arm. A row is one window scored by one of two planners,
+so rows are not windows.
 
 Two rules come out of that, and they are what this module enforces:
 
-1. **Compare `mse_ratio`, never raw `bbox_mse`, across arms.** The two arms run
-   on different clips. `SPEC.md` V38 measured that raw planner error is
+1. Compare `mse_ratio`, never raw `bbox_mse`, across arms. The two arms run
+   on different clips. Raw planner error is
    dominated by how non-linear a clip happens to be, and the linear baseline
-   spans 1575x across clips where the oracle's error spans 5x. A raw-error
+   varies far more across clips than the oracle's error does. A raw-error
    comparison across different clips therefore measures the clips.
-2. **Solve rate is a result, not a filter.** An arm that reaches 7% of its
+2. Solve rate is a result, not a filter. An arm that reaches 7% of its
    windows has already lost, and the errors on the 7% it did reach are
    optimistically biased by selection. Report the rate first and say plainly
    that the error column understates the gap.
@@ -62,15 +56,15 @@ def read(name, root="eval/planner"):
 def _window_of(row):
     """The window a row scores. Two methods on one window are one window.
 
-    **The export is part of the identity.** This keyed on `(init, goal)`
-    alone, which is unique inside one export and stops being unique the moment
-    an arm is sliced per clip: window 0-8 of clip A and window 0-8 of clip B
-    collapsed into one and one of them was silently dropped.
+    The export is part of the identity. `(init, goal)` alone is unique inside
+    one export and stops being unique when an arm is sliced per clip: window
+    0-8 of clip A and window 0-8 of clip B would collapse into one, and one
+    of them would be dropped in silence.
 
-    That mattered because E1 concatenates eleven clips into a single export and
+    This matters because E1 concatenates eleven clips into a single export and
     slides the window blind along the frame axis, so ten joins fall inside
     windows and what gets measured is the cut rather than the motion. G1 avoids
-    it with `slice_export` and G4 filters on `frame_ids`; E1 could do neither
+    it with `slice_export`, and G4 filters on `frame_ids`. E1 could do neither
     while this key could not tell two clips apart.
 
     Summary files written before the column existed have no `export` key, and
@@ -88,15 +82,13 @@ def _best(rows):
 
 
 def summarise_rows(rows):
-    """The numbers one arm contributes, counted **per window**, not per row.
+    """The numbers one arm contributes, counted per window, not per row.
 
-    A row is one window scored by one planner, and E1 runs two planners. The
-    first version counted rows, so it reported 160 windows where there were 80
-    and 116 where there were 58. The ratio survived that error; the counts did
-    not.
+    A row is one window scored by one planner, and E1 runs two planners, so
+    a count of rows gives twice the count of windows.
 
-    Where a window has a row from each planner, the arm is credited with **the
-    better of the two** rather than both. Keeping both would weight windows that
+    Where a window has a row from each planner, the arm is credited with the
+    better of the two rather than both. Keeping both would weight windows that
     happen to be solvable twice, which biases every median toward whichever
     planner solves more of them.
     """
@@ -174,7 +166,7 @@ def reading(a, b):
                    "88-clip scale.")
 
     # Error, and only as a ratio. Raw error across different clips measures the
-    # clips (V38).
+    # clips.
     if a["ratio"] and b["ratio"]:
         gain = b["ratio"] / a["ratio"]
         if gain >= VOLUME_CONFOUND:

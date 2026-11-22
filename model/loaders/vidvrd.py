@@ -30,7 +30,7 @@ def _default_frames_dir(fps):
     return os.path.join(_DEFAULT_ROOT, f"frames_{fps}fps")
 
 # Sidecar populated by build_dataset() so callers (model/train/strips.py,
-# metrics/extract_fol.py) can audit which videos were actually loaded without
+# metrics/extract_fol.py) can check which videos were actually loaded without
 # breaking the existing 4-tuple return signature.
 last_load_metadata = {}
 
@@ -43,13 +43,13 @@ def _bbox_area(obj):
 def _slot_order_by_tid(trajectories, num_objs):
     """`{tid: slot}` for one clip, so a track keeps one slot in every frame.
 
-    **The defect this exists to close.** Slots were filled per frame by
+    Without this, slots are filled per frame by
     descending bbox area, independently of every other frame. An object that
     leaves the frame moves every object behind it up one slot and turns the
     tail into padding. FOSAE learns its predicates on slot positions, so a
     transition whose slot 1 is the dog before and the frisbee after is not the
-    transition that happened. Measured on the VidVRD production read: **138
-    adjacent pairs change the slot name order, 15 change the object count.**
+    transition that happened. Measured on the VidVRD production read: 138
+    adjacent pairs change the slot name order, 15 change the object count.
 
     VidVRD ships `tid`, a per-clip track id, and this loader used it only to
     look up a category name.
@@ -63,7 +63,7 @@ def _slot_order_by_tid(trajectories, num_objs):
 
     Tracks beyond `num_objs` are left out of the mapping entirely. Dropping the
     same track from every frame is the point: rotating it in whenever it
-    happens to be large is the disease being cured.
+    happens to be large is the fault.
     """
     area, count = {}, {}
     for frame_objs in trajectories:
@@ -81,7 +81,7 @@ def _place_by_tid(frame_objs, slot_of, num_objs, counts):
     """One frame's objects into fixed slots. `None` marks a vacancy.
 
     An object carrying no tid cannot be pinned. It falls back to the old
-    behaviour -- area order into whatever slots are still free -- and is
+    behaviour: area order into whatever slots are still free, and is
     counted, because a fallback nobody counts is the silence this whole change
     is against.
     """
@@ -161,7 +161,7 @@ def build_dataset(annotations_dir=None, frames_dir=None,
     images       : (N, num_objs, PATCH_SIZE, PATCH_SIZE, 3)  uint8
     bboxes       : (N, num_objs, 4)  uint16  pixel coords in CANVAS space
     object_names : list[list[str]]  shape (N, num_objs)
-    frame_ids    : list[str]  '<video_id>/<fid>' — preserves video order for sequential transitions
+    frame_ids    : list[str]  '<video_id>/<fid>', preserves video order for sequential transitions
 
     States are ordered: all frames of video_0, then video_1, ... so that
     build_transitions(..., mode='sequential') only pairs frames within the same video.
@@ -188,7 +188,7 @@ def build_dataset(annotations_dir=None, frames_dir=None,
     from model.loaders.adjacency import strict_from_env
     strict_slots = strict_from_env()
 
-    # SPEC §V7-V9: per-category npz cache short-circuit. Bypassed when
+    # Per-category npz cache short-circuit. Bypassed when
     # max_videos or video_id_filter is set (would contaminate shared cache).
     cache_path = npz_cache_path("video", "vidvrd", category_filter, fps,
                                 num_objs=num_objs, patch_size=_patch_size,
@@ -225,7 +225,7 @@ def build_dataset(annotations_dir=None, frames_dir=None,
 
     # The category filter runs before max_videos, not after. Slicing first
     # would make `--max-videos N` mean "look at the first N annotation files"
-    # rather than "load N videos of this category" — and since the files sort
+    # rather than "load N videos of this category", and since the files sort
     # by video id, a category that happens to sort late loads nothing at all.
     # category_filter takes one category, several, or None for every video.
     wanted_cats = None
@@ -267,8 +267,8 @@ def build_dataset(annotations_dir=None, frames_dir=None,
     loaded_video_ids = []
     loaded_primary   = {}
 
-    # What the load throws away. Discarded in silence until 2026-09-06, so
-    # `num_states` reported what survived and nothing reported what did not.
+    # What the load throws away. Without this count, `num_states` reports
+    # what survived and nothing reports what did not.
     _dropped = {"annotated_frames": 0, "empty_annotation": 0,
                 "missing_frame_file": 0, "filled": 0}
 
@@ -319,20 +319,17 @@ def build_dataset(annotations_dir=None, frames_dir=None,
                     frame_objs = _last_objs
                     _dropped["filled"] += 1
                 else:
-                    # Counted, not silent. Measured 3,375 of 7,770 trajectory
-                    # entries empty on a 60-video read.
+                    # Counted, not silent.
                     _dropped["empty_annotation"] += 1
                     continue
             else:
                 _last_objs = frame_objs
-            # ffmpeg `-frame_pts true` writes source-frame-index filenames (B5).
+            # ffmpeg `-frame_pts true` writes source-frame-index filenames.
             frame_path = os.path.join(vid_frames_dir, f"{fid:06d}.jpg")
             if not os.path.exists(frame_path):
-                # The big one. `trajectories` is indexed at the source rate
+                # The largest loss. `trajectories` is indexed at the source rate
                 # while the extracted filenames carry the source PTS, so at
-                # frames_3fps only one annotated frame in ten has a file:
-                # measured 441 of 4,395 loaded, 3,954 discarded, and
-                # num_states reported 6 without mentioning the 54 lost.
+                # frames_3fps only one annotated frame in ten has a file.
                 _dropped["missing_frame_file"] += 1
                 continue
 
@@ -422,12 +419,12 @@ def build_transitions(states, frame_ids, mode="sequential"):
     """
     Build transition pairs respecting video boundaries.
 
-    mode='sequential': only pair consecutive frames from the same video (V3).
+    mode='sequential': only pair consecutive frames from the same video.
     mode='all_pairs' : every ordered pair regardless of video (not recommended for VidVRD).
 
-    'sequential' compares the frame NUMBER, not only the video id. Until
-    2026-09-06 it compared the id alone, so every frame this loader skipped in
-    silence -- a missing jpg, an empty annotation -- became an "adjacent" pair.
+    'sequential' compares the frame number, not only the video id. With the id
+    alone, every frame that this loader skips in silence (a missing jpg, an
+    empty annotation) makes an "adjacent" pair.
     Measured at 30fps over 60 videos: 45 of 4,335 transitions spanned 16 to 271
     real frames as one action step. Those pairs are still emitted by default so
     that existing runs reproduce, but they are now counted and reported.

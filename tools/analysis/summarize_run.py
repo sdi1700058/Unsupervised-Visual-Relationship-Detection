@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tools/analysis/summarize_run.py — extract converged val_BCE + train_BCE + activation
+"""tools/analysis/summarize_run.py: extract converged val_BCE + train_BCE + activation
 from a trained model's `training_history.csv`, regardless of CSV column count.
 
 Why this exists: puzzle's CSVLogger writes MULTI-OUTPUT per-tile metrics, so
@@ -78,7 +78,7 @@ def summarize(model_dir):
         for i, n in idxs:
             if n.strip() == target:
                 return i, n
-        # Fallback: return the LAST (rightmost) index — for puzzle CSV the
+        # Fallback: return the LAST (rightmost) index, for puzzle CSV the
         # aggregate often comes after the per-output series.
         return (idxs[-1] if idxs else (None, None))
 

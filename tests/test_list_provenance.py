@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""A clip list must record how it was made. SPEC V37.
+"""A clip list must record how it was made.
 
 `eval/datasets/clips/vidvrd_winnable_clips.txt` is 88 bare ids with no header. Nothing in it
 says which window screened it, and the current screen reproduces no window
-exactly -- w=12 gives 69, w=16 gives 86, w=20 gives 99, and the closest shares
+exactly: w=12 gives 69, w=16 gives 86, w=20 gives 99, and the closest shares
 80 of the 88. The provenance is unrecoverable, and every planner number in the
 project was scored at a window the list may never have been screened at.
 

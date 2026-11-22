@@ -229,7 +229,7 @@ if __name__ == "__main__":
 
 
 class TestControlTask(unittest.TestCase):
-    """Hewitt & Liang's control task, which M1 lacked (RELATED_WORK N2).
+    """Hewitt & Liang's control task.
 
     The shuffled control randomises the REPRESENTATION and isolates what the
     representation contributes. A control task randomises the LABELS and

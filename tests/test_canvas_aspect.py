@@ -2,11 +2,11 @@
 
 `_scale_bbox_to_canvas` is the only thing that turns an annotation into the
 model's position signal: the four one-hot runs in every feature vector are
-`quantise`d straight off its output. Until 2026-09-07 it scaled x and y
-**independently** onto the 300x200 canvas, which is an anisotropic map whenever
+`quantise`d straight off its output. The old code scaled x and y
+independently onto the 300x200 canvas, which is an anisotropic map whenever
 the source frame is not itself 3:2.
 
-The corpus is nowhere near 3:2. Counted on this machine, 2026-09-07::
+The corpus is nowhere near 3:2::
 
     python - <<'EOF'
     import json, glob, collections
@@ -17,21 +17,21 @@ The corpus is nowhere near 3:2. Counted on this machine, 2026-09-07::
     print(sum(c.values()), 'clips'); print(c.most_common())
     EOF
 
-1000 clips, **45 distinct resolutions**, aspect ratios from 0.564 (406x720,
+1000 clips, 45 distinct resolutions, aspect ratios from 0.564 (406x720,
 portrait) to 2.353 (1920x816, scope). The five commonest are 1280x720 (574),
 480x360 (136), 640x360 (82), 1920x1080 (63) and 320x240 (16).
 
 Under the old map an object's canvas width:height ratio came out as its true
-ratio times `1.5 / source_aspect`. Run against the old code on 2026-09-07, a
-square object came out **63x100 canvas px in a 1920x816 clip and 150x56 in a
-406x720 one** -- ratios 0.63 and 2.68, a factor of 4.25 between two clips of
+ratio times `1.5 / source_aspect`. Under the old code, a
+square object came out 63x100 canvas px in a 1920x816 clip and 150x56 in a
+406x720 one: ratios 0.63 and 2.68, a factor of 4.25 between two clips of
 the same corpus, decided by nothing but which camera shot it. Every relation
 FOSAE could learn about shape, containment or overlap was being taught that
 identity depends on the file it came from.
 
 These tests fix the property rather than the numbers: a square stays square,
-and two clips of **different aspect** showing the same object can produce the
-**same** canvas box. Neither was true before, and neither can quietly stop
+and two clips of different aspect showing the same object can produce the
+same canvas box. Neither was true before, and neither can quietly stop
 being true again.
 """
 
@@ -60,7 +60,7 @@ def _loader():
     Importing through the package runs `model/loaders/__init__.py`, which pulls in
     the training stack. `oracle.load_canvas_scaler` does the same dance; the
     last test here checks the two land on the same function object, because
-    SPEC V5 allows the canvas geometry exactly one definition.
+    the canvas geometry has exactly one definition.
     """
     path = os.path.join(ROOT, "model", "loaders", "labeled_objects.py")
     spec = importlib.util.spec_from_file_location("_plo_for_aspect", path)
@@ -112,7 +112,7 @@ class TestShapeSurvivesTheCanvas(unittest.TestCase):
         A 256x256 object at (256, 40) in a 1280x720 frame and a 108x108 object
         at (78, 45) in a 480x360 frame occupy the same place in the two
         pictures' shared content area. The old map sent them to (60, 11, 120,
-        82) and (48, 25, 116, 85) -- different sizes, different shapes, no
+        82) and (48, 25, 116, 85): different sizes, different shapes, no
         relation between them. There has to be one answer.
 
         The constants are not free: they are the source boxes whose letterbox
@@ -143,7 +143,7 @@ class TestShapeSurvivesTheCanvas(unittest.TestCase):
     def test_the_whole_frame_fits_inside_the_canvas(self):
         """Contain, not cover. Filling the canvas would need a crop, and a crop
         pushes real objects off the edge where they decode as absent rather
-        than as elsewhere -- silent deletion, which is the worse failure."""
+        than as elsewhere: silent deletion, which is the worse failure."""
         for w, h in RESOLUTIONS:
             x1, y1, x2, y2 = self.scale([0, 0, w, h], w, h)
             self.assertGreaterEqual(x1, 0, "%dx%d" % (w, h))
@@ -186,7 +186,7 @@ class TestShapeSurvivesTheCanvas(unittest.TestCase):
         (-40, -40) in a 1280x720 frame. That was the stretch map's answer, not
         a requirement: under the letterbox the frame sits inside a 15.6-pixel
         vertical bar, so 40 pixels above the frame is 6.25 pixels down the
-        canvas -- representable, and clamping it to 0 would have thrown away
+        canvas, representable, and clamping it to 0 would have thrown away
         information the bars exist to hold. Only x, whose bar is empty at this
         aspect, is clamped.
         """
@@ -197,7 +197,7 @@ class TestShapeSurvivesTheCanvas(unittest.TestCase):
         self.assertEqual(y2, self.H - 1)
 
     def test_the_oracle_shares_this_function_rather_than_copying_it(self):
-        """SPEC V5: one definition of the canvas geometry. `oracle.py` exports
+        """One definition of the canvas geometry. `oracle.py` exports
         planner inputs and would otherwise drift from what the loader trains
         on, which is a disagreement no test downstream of either could see."""
         from metrics.box_geometry import load_canvas_scaler

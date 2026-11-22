@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""planner/windows.py — sliding-window interpolation task.
+"""planner/windows.py: sliding-window interpolation task.
 
-SPEC.md §C17 (revised 2026-08-03). The evaluation task is frame interpolation
+The evaluation task is frame interpolation
 by classical planning:
 
     Given frame f_i (init) and frame f_{i+window_frames-1} (goal), the planner

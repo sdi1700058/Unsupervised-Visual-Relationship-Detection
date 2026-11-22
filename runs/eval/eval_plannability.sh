@@ -181,11 +181,9 @@ ROWS=$(( $(wc -l < "${SUMMARY_CSV}") - 1 ))
 echo
 echo "wrote ${ROWS} rows to ${SUMMARY_CSV}"
 
-# A header and nothing else is not a result. This exited 0 with an empty CSV,
-# and every reader downstream then had to guess what that meant: g1_summary.py
-# read zero rows as "the arm solved no window" and reported it as a measured
-# negative finding with a named cause. An empty run was being published as a
-# result. The readers are being hardened one by one; this is the cause.
+# A header and nothing else is not a result. With exit 0 and an empty CSV,
+# a reader downstream can read zero rows as "the arm solved no window" and
+# report a negative finding that no run measured.
 if (( ROWS == 0 )); then
     echo
     echo "FAILED: no window was scored, so ${SUMMARY_CSV} holds only a header." >&2

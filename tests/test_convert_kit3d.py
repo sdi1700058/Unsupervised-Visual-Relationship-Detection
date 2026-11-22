@@ -1,7 +1,6 @@
 """KIT Bimanual from `3d_objects`: tracked instances and both hands.
 
-Plan `notes/plans/2026-10-05-dataset-fixes.md` (archived, see workbench/ARCHIVE.md), F3. The author decided on
-2026-10-05 to convert KIT from its 3D boxes, because the 2D detections name
+The converter reads KIT from its 3D boxes, because the 2D detections name
 one box for each class, misname objects and hold no hand. No camera values
 ship, so each take fits its own pinhole camera from 3D box centres to the
 centres of the single 2D box of the same class, and a take whose held-out
@@ -52,7 +51,7 @@ class Camera(unittest.TestCase):
 
 class Orientation(unittest.TestCase):
     """P and -P give the same pixels, so a fit can return a camera with every
-    point behind it. Found 2026-10-05: 47 of 66 converted windows held no
+    point behind it. With such a camera, 47 of 66 converted windows held no
     box, because `projected_box` refused boxes behind such a camera."""
 
     def test_a_camera_with_the_points_behind_it_is_turned_around(self):
@@ -164,8 +163,7 @@ def _rel(frames):
 
 
 class Roles(unittest.TestCase):
-    """Role-based slot selection for KIT. Plan
-    notes/plans/2026-10-05-dataset-fixes.md (archived, see workbench/ARCHIVE.md), F5. The labels give an action
+    """Role-based slot selection for KIT. The labels give an action
     for each hand and no object (`dreher2019` p.3), so the moved object is
     the one in contact with the acting hand most often, and the target the
     one in contact with the moved object most often, by the
@@ -204,10 +202,9 @@ class Roles(unittest.TestCase):
 
 
 class RelationInstances(unittest.TestCase):
-    """KIT's own `spatial_relations` into the VidVRD field, plan
-    notes/plans/2026-10-10-relations-and-boxes.md (archived, see workbench/ARCHIVE.md) A1. The author chose the
-    dataset's own relations on 2026-10-10. `begin_fid` counts from the start
-    of the CLIP and `end_fid` is one past the last frame, as VidVRD writes
+    """KIT's own `spatial_relations` into the VidVRD field. `begin_fid` counts
+    from the start
+    of the clip and `end_fid` is one past the last frame, as VidVRD writes
     them."""
 
     def _objs(self, order):
@@ -273,8 +270,8 @@ class RelationInstances(unittest.TestCase):
     def test_a_negative_index_is_dropped_and_not_read_from_the_end(self):
         # Python reads objs[-1] as the last object, so a bounds check that
         # tests only the upper end pairs the wrong instances in silence.
-        # Added 2026-10-10 after an adversary deleted the check and all six
-        # tests stayed green.
+        # Without this test, a deleted check leaves all six
+        # tests green.
         order = ["RightHand_4", "cup_2"]
         rels = [[{"subject_index": -1, "relation_name": "contact",
                   "object_index": 0}]] * 2
@@ -284,8 +281,8 @@ class RelationInstances(unittest.TestCase):
 
     def test_a_window_past_the_end_of_the_take_stops_at_the_end(self):
         # role_clips clamps the window, so this is a guard and not a path
-        # the converter reaches. An adversary deleted the guard on
-        # 2026-10-10 and all six tests stayed green.
+        # the converter reaches. Without this test, a
+        # deleted guard leaves all six tests green.
         order = ["RightHand_4", "cup_2"]
         on = [{"subject_index": 0, "relation_name": "contact",
                "object_index": 1}]
@@ -310,9 +307,9 @@ class TiesAreBroken(unittest.TestCase):
 
     `collections.Counter.most_common` returns equal counts in insertion
     order, and the insertion order of these counters follows a set of
-    instance names, which Python orders by hash. An adversary ran one real
-    clip under three values of PYTHONHASHSEED on 2026-10-11 and got three
-    different target objects: banana_10, cereals_2 and knife_6, all four
+    instance names, which Python orders by hash. One real clip under three
+    values of PYTHONHASHSEED gave three different target objects: banana_10,
+    cereals_2 and knife_6, all four
     candidates touching the moved object in 80 of 80 frames. Two of the 199
     role clips have such a tie. The name settles it now, so a conversion
     repeats.

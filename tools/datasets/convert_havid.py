@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
 """HA-ViD into the VidVRD format the FOSAE training builder reads.
 
-WHY. The author locked HA-ViD as medium-2 on 2026-10-03, and it is the first
+HA-ViD is the medium-2 rung, and it is the first
 medium rung to train because its videos are unpacked and its boxes carry a
 track id. No training builder reads it: `model/loaders/vidvrd.py`
-reads VidVRD's format, through `--annotations-dir` and `--frames-dir`. Plan
-`notes/plans/2026-10-03-train-the-rungs.md`, steps 1.3a to 1.3c
-(archived, see workbench/ARCHIVE.md).
+reads VidVRD's format, through `--annotations-dir` and `--frames-dir`.
 
-THE SOURCE, read on 2026-10-03 from the val COCO file. One COCO file per
+The source is the val COCO file. One COCO file per
 split. Images are `frame_NNNNNN.PNG`, numbered across every video of the
 split in the order of `ObjectDetection_data_video_info.csv`; every frame of a
 boxed video is present (18,405 images for 18,405 frames), so the boxes
 between CVAT keyframes are interpolated. 1280 by 720. `bbox` is x, y, width,
 height. `attributes.track_id` restarts in each video.
 
-THE RULES THIS FILE ADDS, each a choice of this project:
+The rules that this file adds, each a choice of this project:
   view       the M0 view only, one of three cameras, so a session counts once
   windows    whole 150-frame windows, two per video, spread evenly, named
              `<video>_<start:06d>` so the builder's sorted order is time order
@@ -118,8 +116,7 @@ def clip_json(clip, boxes, start, size, width, height, scale):
 
 
 
-# Role-based slot selection, decided by the author on 2026-10-05. Plan
-# notes/plans/2026-10-05-dataset-fixes.md, F4 (archived, see workbench/ARCHIVE.md).
+# Role-based slot selection, a choice of this project.
 # An action code is a verb
 # letter, then two-letter codes for the moved object, the target object and
 # the tool, in that order: `s sh c1 dh` is screw, hex screw, cylinder plate
@@ -237,19 +234,15 @@ def relation_instances(verb, n_tracks, size):
     """This project's rule over one HA-ViD clip, in the VidVRD field.
 
     A key action with a target object reads as a relation between the moved
-    object and the target, TRUE WHEN THE ACTION ENDS.
-    `workbench/scripts/analysis/havid_relations.py` states the rule and marks it T3,
-    this project's own, because HA-ViD ships no relation of its own.
+    object and the target, true when the action ends.
+    The rule is this project's own, because HA-ViD ships no relation of its own.
 
     A clip is exactly one primitive task: `end = min(end, start + size - 1,
     n - 1)` below clamps the clip to the segment, so the action ends on the
-    clip's LAST frame. The relation therefore holds over that one frame and
+    clip's last frame. The relation therefore holds over that one frame and
     the clip offers one transition where it changes. That is thin, and it is
     what the rule gives. `role_clip_json` fixes tid 0 as the hand, 1 as the
     moved object and 2 as the target, so the arguments need no lookup.
-
-    Plan notes/plans/2026-10-10-relations-and-boxes.md, A3
-    (archived, see workbench/ARCHIVE.md).
     """
     name = KEY_VERB_RELATION.get(verb)
     if name is None or n_tracks < 3 or size < 1:
@@ -357,7 +350,7 @@ def main(argv=None):
     ap.add_argument("--ids-out", required=True)
     ap.add_argument("--force-ids-out", action="store_true",
                     help="overwrite an existing ids list. Two tracked\n"
-                         "lists were lost without this, OPEN-ISSUES I28")
+                         "lists were lost without this.")
     ap.add_argument("--view", default="M0")
     ap.add_argument("--size", type=int, default=150)
     ap.add_argument("--per-video", type=int, default=2)

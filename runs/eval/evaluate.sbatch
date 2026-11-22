@@ -7,14 +7,14 @@
 # Evaluations: triplet mAP and ivt (VidVRD evaluator) and successor
 # prediction (Cube-Space AE). The planning runs are runs/eval/plan_runs.sbatch.
 #
-#   sbatch --export=ALL,DS=se,OUT=workbench/eval/pipeline/2026-11-01 runs/eval/evaluate.sbatch
+#   sbatch --export=ALL,DS=se,OUT=workbench/eval/pipeline/<date> runs/eval/evaluate.sbatch
 #
 # Inputs:
 #   DS    se, havid, vidvrd or kit
 #   OUT   the output folder, one subfolder for each dataset
 #   RUN_LIST  optional, a file with one run folder on each line (a test)
-# The learned runs are the zs0 runs on the official split of the grid of
-# 2026-10-30. KIT uses out/learnability/zs0 (held-out person s4, hash 683f31).
+# The learned runs are the zs0 runs on the official split of the grid.
+# KIT uses out/learnability/zs0 (held-out person s4, hash 683f31).
 # Each run needs planner_export.npz (runs/eval/export_runs.sbatch).
 #SBATCH --job-name=evaluate
 #SBATCH --partition=normal

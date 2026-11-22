@@ -321,7 +321,7 @@ class TestBfs(unittest.TestCase):
     def test_nonlinearity_is_zero_for_constant_velocity(self):
         """Straight-line motion is exactly what interpolation predicts.
 
-        `EVAL.md` §4.9: a planner can only beat linear interpolation where the
+        A planner can only beat linear interpolation where the
         motion is not linear. This scores how much of a clip's motion the
         straight line already explains, so clips can be screened for the
         property before any are baked.
@@ -348,7 +348,7 @@ class TestBfs(unittest.TestCase):
         self.assertIsNone(window_nonlinearity({0: track}, window=5))
 
     def test_crossover_ratio_is_below_one_when_motion_is_large(self):
-        """`EVAL.md` §4.2's criterion, computed per clip from annotation alone.
+        """The window crossover criterion, computed per clip from annotation alone.
 
         `mse_ratio < 1` is arithmetically unreachable while the quantisation
         floor exceeds the linear-interpolation baseline. Both sides are
@@ -486,7 +486,7 @@ class TestBfs(unittest.TestCase):
         self.assertEqual((height, width), (200, 300))
         # A box filling the top-left quarter of a 1280x576 frame. It reached
         # the canvas corner, `(0, 0, 150, 100)`, while the map scaled the two
-        # axes independently; since 2026-09-07 it is letterboxed, and 1280x576
+        # axes independently. With the letterbox, 1280x576
         # is 2.22:1 against the canvas's 1.5:1, so the frame is fitted to the
         # full width and centred inside 32.5-pixel bars. The box still covers
         # the left half of the canvas and it no longer reaches the top edge,
@@ -567,7 +567,7 @@ class TestBfs(unittest.TestCase):
     def test_something_else_frames_keep_slot_identity(self):
         """`standard_category` is the slot id, and it must drive the columns.
 
-        Something-Else labels each box with `standard_category` — `0000`,
+        Something-Else labels each box with `standard_category`: `0000`,
         `0001`, `hand`. Ordering columns by anything else (list position, say)
         would let a slot swap between frames, which the Hungarian matching
         would then have to undo, and it would silently corrupt every
@@ -616,7 +616,7 @@ class TestBfs(unittest.TestCase):
     def test_action_effect_consistency_is_high_when_effects_repeat(self):
         """A STRIPS operator has one effect. This measures whether one exists.
 
-        `RELATED_WORK.md` A4, A6 and A7 all argue a representation is
+        The planning literature argues that a representation is
         plannable when the same action flips the same bits wherever it
         applies. Nothing in the pipeline measured that, so a model could score
         well on reconstruction while its "actions" were all idiosyncratic.
@@ -650,7 +650,7 @@ class TestBfs(unittest.TestCase):
         ], dtype=np.int8)
         # Two labels, not one. With a single label there is no `between` set,
         # so `within - between` reduces to `within` and the measure cannot
-        # fail; `consistency` is None in that case since 2026-08-30.
+        # fail, so `consistency` is None in that case.
         r = action_effect_consistency(z[0::2], z[1::2], ["A", "A", "B", "B"])
         self.assertAlmostEqual(r["within"], 0.0, places=6)
         self.assertLess(r["consistency"], 0.01)
@@ -666,8 +666,8 @@ class TestBfs(unittest.TestCase):
     def test_binary_encoding_round_trips_like_one_hot(self):
         """A second positional code, chosen because one-hot is the worst.
 
-        `EVAL.md` measures one-hot at action-effect consistency 0.000 — every
-        start position gives "move one bin" a different bit-effect — against
+        One-hot scores action-effect consistency 0.000 (every
+        start position gives "move one bin" a different bit-effect) against
         0.298 for a binary code. This adds the binary option so the claim can
         be tested end to end. Both codes must decode to the same boxes.
         """
@@ -952,8 +952,8 @@ class TestMetrics(unittest.TestCase):
 
         `linear_interp_bboxes` interpolates raw boxes. If an object is absent
         at a window endpoint its box is zeros, so the straight line starts at
-        the origin and the baseline error is enormous — which **flatters the
-        planner**. Those object-frames are unscoreable for both sides, not just
+        the origin and the baseline error is enormous, which flatters the
+        planner. Those object-frames are unscoreable for both sides, not just
         for one, so the exclusion has to be shared.
         """
         from planner.plan_score import score_window
@@ -1215,14 +1215,14 @@ class TestExportDedupe(unittest.TestCase):
 
 
 class TestReviewRegressions(unittest.TestCase):
-    """Defects found by the 2026-08-30 review, each confirmed by execution.
+    """Regression tests for past defects, each confirmed by execution.
 
     Every one of these is a *silent wrong number* rather than a crash, which
     is the failure mode this project keeps hitting. They are grouped so the
-    next reviewer can see at a glance what has already been paid for.
+    next reader can see at a glance what is already covered.
     """
 
-    # ── metrics: an unscoreable window must not score as perfect ──────────
+    # metrics: an unscoreable window must not score as perfect
     def test_window_with_no_scoreable_object_reports_none_not_zero(self):
         from planner.plan_score import bbox_mse
 
@@ -1236,7 +1236,7 @@ class TestReviewRegressions(unittest.TestCase):
         self.assertIsNone(out["mean_mse"])
         self.assertEqual(out["skipped_absent"], 8)
 
-    # ── metrics: the pairing must not be solved against absent boxes ──────
+    # metrics: the pairing must not be solved against absent boxes
     def test_match_slots_ignores_absent_ground_truth(self):
         from planner.plan_score import match_slots
 
@@ -1274,7 +1274,7 @@ class TestReviewRegressions(unittest.TestCase):
         self.assertEqual(out["mean_mse"], 0.0)
         self.assertEqual(int(out["mapping"][0]), 0)
 
-    # ── metrics: a near-zero baseline must not produce a huge ratio ───────
+    # metrics: a near-zero baseline must not produce a huge ratio
     def test_mse_ratio_is_none_when_the_baseline_is_degenerate(self):
         from planner.plan_score import mse_ratio
 
@@ -1282,7 +1282,7 @@ class TestReviewRegressions(unittest.TestCase):
         self.assertIsNone(mse_ratio(12.0, 0.0))
         self.assertAlmostEqual(mse_ratio(12.0, 24.0), 0.5)
 
-    # ── metrics: motion must not be manufactured by an object vanishing ───
+    # metrics: motion must not be manufactured by an object vanishing
     def test_moving_gt_steps_ignores_appearance_and_disappearance(self):
         from planner.plan_score import moving_gt_steps
 
@@ -1293,7 +1293,7 @@ class TestReviewRegressions(unittest.TestCase):
         vanishes[2:] = 0.0          # object leaves; not motion
         self.assertEqual(moving_gt_steps(vanishes), 0)
 
-    # ── metrics: a single action label cannot be "consistent" ─────────────
+    # metrics: a single action label cannot be "consistent"
     def test_action_effect_consistency_is_none_for_a_single_label(self):
         from planner.plan_score import action_effect_consistency
 
@@ -1304,13 +1304,13 @@ class TestReviewRegressions(unittest.TestCase):
         out = action_effect_consistency(pre, suc, ["a"] * 8)
         self.assertIsNone(out["consistency"])
 
-    # ── oracle: the binary code must hold every bin it claims to ──────────
+    # oracle: the binary code must hold every bin it claims to
     def test_binary_code_survives_power_of_two_bin_counts(self):
         from metrics import box_geometry as O
 
         # A box sitting in the TOP bin on every coordinate. Before the fix
         # the code overflowed its field, the object block went all-zero, and
-        # `latents_to_boxes` read the object as ABSENT — the oracle deleted
+        # `latents_to_boxes` read the object as ABSENT: the oracle deleted
         # an object that was there.
         box = np.array([[[290.0, 190.0, 299.0, 199.0]]])
         for bins in (8, 16, 32, 64):
@@ -1321,8 +1321,8 @@ class TestReviewRegressions(unittest.TestCase):
             back = O.latents_to_boxes(lat, 1, bins_x=bins, bins_y=bins,
                                       encoding="binary")
             # x2 >= x1, not x2 > x1: at 8 bins the two coordinates legitimately
-            # quantise into the same bin. The defect was inversion — x2 came
-            # back as 4.7 px against an x1 of 285.9 — not equality.
+            # quantise into the same bin. The defect was inversion: x2 came
+            # back as 4.7 px against an x1 of 285.9, not equality.
             self.assertGreaterEqual(back[0, 0, 2], back[0, 0, 0],
                                     "box inverted at bins=%d" % bins)
             self.assertGreaterEqual(back[0, 0, 3], back[0, 0, 1],
@@ -1335,11 +1335,11 @@ class TestReviewRegressions(unittest.TestCase):
             self.assertGreaterEqual(2 ** _code_width(bins) - 1, bins,
                                     "width too small at bins=%d" % bins)
 
-    # ── oracle: the floor must be the floor the real decoder actually has ─
+    # oracle: the floor must be the floor the real decoder actually has
     def test_dequantise_matches_the_real_decoder(self):
         from metrics import box_geometry as O
 
-        # `model/latents/decode.py` maps a bin index to the bin's LEFT EDGE:
+        # `model/latents/decode.py` maps a bin index to the bin's left edge:
         #     x1 = argmax(...) * (canvas_w / X)
         # The oracle used bin centres, which put its floor 4x below the one
         # every trained model is measured against.
@@ -1359,7 +1359,7 @@ class TestReviewRegressions(unittest.TestCase):
         self.assertAlmostEqual(O.round_trip_error(one_real),
                                O.round_trip_error(with_padding), places=6)
 
-    # ── planner: a timeout is not a claim about the representation ────────
+    # planner: a timeout is not a claim about the representation
     def test_search_reports_timeout_separately_from_exhaustion(self):
         from planner.bfs.planner import search
 
@@ -1384,7 +1384,7 @@ class TestReviewRegressions(unittest.TestCase):
 
         # Unreachable goal, wide branching, generous clock: without a node
         # cap this grows at roughly 2.4 GiB per minute. An unbounded search
-        # of exactly this shape crashed the workstation on 2026-08-28.
+        # of exactly this shape can crash a workstation.
         z = np.zeros(64, dtype=np.int8)
         goal = np.ones(64, dtype=np.int8)
         deltas = np.eye(64, dtype=np.int8)[:20]
@@ -1412,7 +1412,7 @@ class TestReviewRegressions(unittest.TestCase):
 class TestReportDistinguishesMissingFromEmpty(unittest.TestCase):
     """A fact about the FILE must not be reported as a fact about the DATA.
 
-    From the 2026-08-30 review: a summary.csv lacking `moving_gt_steps` was
+    A summary.csv lacking `moving_gt_steps` was
     described as "none of them carry motion", so a winning planner run could
     be reported as having no signal.
     """
@@ -1479,12 +1479,12 @@ class TestScreenVidvrdMinorFixes(unittest.TestCase):
 
 
 class TestReportRecordsItsWindow(unittest.TestCase):
-    """A planner report must say which window produced it. SPEC V37.
+    """A planner report must say which window produced it.
 
     `eval/planner/` holds 87 run directories, 45 of them scored at window 8,
-    which V37 established is the wrong window for these clips. Nothing in a
+    which is the wrong window for these clips. Nothing in a
     report says which window it used, so a reader browsing the index cannot
-    tell a current result from a superseded one -- the same failure the clip
+    tell a current result from a superseded one: the same failure the clip
     lists had before `provenance_header`.
     """
 
@@ -1530,17 +1530,12 @@ class TestReportRecordsItsWindow(unittest.TestCase):
 
 
 class TestFloorRatio(unittest.TestCase):
-    """`planner_error / quantisation_floor` — a measure of the REPRESENTATION.
+    """`planner_error / quantisation_floor`: a measure of the representation.
 
-    `mse_ratio` divides by the linear baseline, which spans 1575x across clips
-    while the planner error spans 5x, so it reports the clip more than the
-    model (SPEC V38). The quantisation floor spans only 1.9x, so dividing by
-    it measures what the representation does rather than what the clip is.
-
-    Validated before implementing, on two independent samples:
-
-        n=10 paired   floor_ratio CV 0.51 vs mse_ratio 0.79 (oracle)
-        n=22 oracle   floor_ratio CV 0.52 vs mse_ratio 1.87  -- 3.6x steadier
+    `mse_ratio` divides by the linear baseline, which varies across clips far
+    more than the planner error, so it reports the clip more than the model.
+    The quantisation floor varies little across clips, so dividing by it
+    measures what the representation does.
 
     Both are kept. They answer different questions: `mse_ratio` asks whether
     the representation beats the trivial alternative, `floor_ratio` asks how
@@ -1558,7 +1553,7 @@ class TestFloorRatio(unittest.TestCase):
         self.assertAlmostEqual(floor_ratio(40.0, 20.0), 2.0)
 
     def test_a_missing_input_is_none_not_zero(self):
-        """SPEC V29 — a metric must be able to say 'no data'."""
+        """A metric must be able to say 'no data'."""
         from planner.plan_score import floor_ratio
 
         self.assertIsNone(floor_ratio(None, 20.0))

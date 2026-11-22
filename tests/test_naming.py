@@ -45,7 +45,7 @@ class NamingTests(unittest.TestCase):
         self.assertEqual(out, {"named_in_both": 2, "same": 1.0})
 
     def test_shuffle_test_rarely_passes_independent_names(self):
-        # The code-review measured a pass rate of 18.5 % before the refit.
+        # Independent names must rarely pass the shuffle test.
         rng = np.random.RandomState(3)
         clips = np.repeat(np.arange(50), 20)
         Xi = (rng.rand(len(clips), 20) < 0.3).astype(float)

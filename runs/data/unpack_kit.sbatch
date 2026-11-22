@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# unpack_kit.sbatch — unzip KIT's derived data, then measure it.
+# unpack_kit.sbatch: unzip KIT's derived data, then measure it.
 #
-# WHY A JOB AND NOT A SHELL. The spatial relations are ONE JSON PER FRAME, so
-# the zip holds roughly 220,000 small files. A login-node unzip had written 53
-# of 540 takes in eight minutes and was hammering the Lustre metadata server,
+# Why a job and not a shell: the spatial relations are one JSON per frame, so
+# the zip holds roughly 220,000 small files. A login-node unzip is slow (53
+# of 540 takes in eight minutes) and loads the Lustre metadata server,
 # which Sherlock's rules (/etc/agents/AGENTS.md) forbid.
 #
 #SBATCH --partition=normal

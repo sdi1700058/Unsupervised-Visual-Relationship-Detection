@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the temporal-fidelity screen (SPEC V35).
+"""Tests for the temporal-fidelity screen.
 
 The screen asks whether latent path length tracks real time. It exists because
 `latent_geometry` does not: geometry scores distance ORDERING among observed
@@ -68,7 +68,7 @@ class TestTemporalFidelity(unittest.TestCase):
         self.assertGreater(mild["steps_per_frame"], harsh["steps_per_frame"])
 
     def test_a_dead_latent_is_undefined_not_zero(self):
-        """One distinct code means no path exists. None, not 0.0 (SPEC V29)."""
+        """One distinct code means no path exists. None, not 0.0."""
         from metrics.latent_geometry import temporal_fidelity
 
         dead = np.zeros((40, 64), dtype=np.int8)

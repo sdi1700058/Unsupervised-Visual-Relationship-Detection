@@ -1,21 +1,18 @@
 #!/usr/bin/env python3
-"""planner/ama3/upstream_bridge.py — SPEC.md §T H2c.
+"""planner/ama3/upstream_bridge.py: find the upstream Latplan code.
 
-Insert upstream latplan on `sys.path` at runtime per C18, then verify that
+Insert upstream latplan on `sys.path` at runtime, then verify that
 `latplan.util.planner` is importable.
 
-**Where upstream lives is a property of the machine.** Until 2026-09-06 this
-was an absolute literal under one home directory with no override, so every
-ama3 run on the cluster failed on a path that exists on one workstation.
-`install_roswell.sh`, in this same directory, already honoured
-`${UPSTREAM_LATPLAN:-...}`; two files that must agree about one directory
-disagreed about whether it was configurable.
+Where upstream lives is a property of the machine, so the path is not a
+literal. `install_roswell.sh`, in this same directory, also reads
+`${UPSTREAM_LATPLAN:-...}`, so the two files agree about one directory.
 
 `UPSTREAM_LATPLAN` in the environment wins. Without it the default is the
 sibling `latplan` beside this repository, which is how both machines are laid
 out, so the common case needs no variable.
 
-Read-only per C14: this module NEVER edits upstream.
+Read-only: this module never edits upstream.
 """
 
 import os

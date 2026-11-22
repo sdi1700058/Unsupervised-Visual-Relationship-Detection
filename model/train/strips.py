@@ -31,7 +31,7 @@ import keras.optimizers
 setattr(keras.optimizers,"radam", RAdam)
 setattr(keras.optimizers,"adabound", AdaBound)
 
-# ── Canonical directories ──────────────────────────────────────────────
+# Canonical directories
 from model.paths import (
     PROJECT_ROOT, DATA_DIR, OUT_DIR,
     find_dataset as _find_dataset,
@@ -54,25 +54,25 @@ default_parameters = {
     'test_softmax'    : False,   # if true, latent output is continuous
     'dropout_z'       : False,
 }
-# Active `parameters` block. Two modes — toggle by uncommenting only ONE block:
+# Active `parameters` block. Two modes: toggle by uncommenting only ONE block:
 #
 #   (1) Single trial, one value per knob (default; used with LIMIT=1). This is
 #       the upstream grid narrowed to one point and then hand-tuned. Five of
 #       the values below carry a "was X" comment, and X is what the grid in
 #       (2) starts from: dropout, noise, zerosuppress, zerosuppress_delay and
 #       max_temperature are this project's picks rather than the paper's, and
-#       none of them has a measurement recorded beside it. The file this block
-#       once cited as the known-working source, old_working_strips.py, is
-#       gitignored and absent from the repository, so a reader with a clone
-#       cannot check that claim. Treat (1) as a working default, not as a
+#       none of them has a measurement recorded beside it. No file in the
+#       repository records where these values came from, so a reader with
+#       a clone cannot check them.
+#       Treat (1) as a working default, not as a
 #       reproduction of Asai 2019 §6.
 #   (2) Full upstream grid (commented below). Use with LIMIT=300 INIT_POP=20
 #       POPULATION=10 to reproduce the paper's full grid search.
 #
-# Override individual knobs via CLI args (U,A,P) in puzzle()/blocksworld() —
+# Override individual knobs via CLI args (U,A,P) in puzzle()/blocksworld():
 # locals() loop replaces the matching keys regardless of which block is active.
 
-# ── (1) FIXED single-trial — paper baseline ────────────────────────────────
+# (1) FIXED single-trial: paper baseline
 parameters = {
     'beta'       :[0.0],
     'lr'         :[0.001],
@@ -80,21 +80,21 @@ parameters = {
     'P'          :[20],
     'A'          :[2],
     'layer'      :[200],
-    'dropout'    :[0.05],      # was 0.3 — overfit OK
-    'noise'      :[0.05],      # was 0.2 — overfit OK
-    'zerosuppress'       :[0.05],   # was 0.0 — try user's idea
-    'zerosuppress_delay' :[0.05],   # was 0.1 — kick in earlier
+    'dropout'    :[0.05],      # was 0.3: overfit OK
+    'noise'      :[0.05],      # was 0.2: overfit OK
+    'zerosuppress'       :[0.05],   # was 0.0
+    'zerosuppress_delay' :[0.05],   # was 0.1: kick in earlier
     'preencoder_dimention':[50],
     'preencoder_layers':[0],
     'preencoder_l1':[0.0],
-    'preencoder_delay':[0.1],       # 0.1 default — earlystop fires @ epoch 200; previous 0.9 caused ZeroDivisionError in LinearEarlyStopping (epoch_end - epoch_start = 0)
-    'max_temperature':[1.0],        # was default 5.0. The schedule now runs 1.0 -> min_temperature 0.7, i.e. almost flat. It does NOT make the latent near-discrete: the MIN_TEMPERATURE note in _apply_env_overrides says 0.7 never gets near-discrete, and 1.0 is above 0.7. An untested guess at the cause of non-learning.
+    'preencoder_delay':[0.1],       # 0.1 default: earlystop fires @ epoch 200; previous 0.9 caused ZeroDivisionError in LinearEarlyStopping (epoch_end - epoch_start = 0)
+    'max_temperature':[1.0],        # was default 5.0. The schedule now runs 1.0 -> min_temperature 0.7, which is almost flat. It does not make the latent near-discrete: the MIN_TEMPERATURE note in _apply_env_overrides says 0.7 never gets near-discrete, and 1.0 is above 0.7. An untested guess at the cause of non-learning.
     'preencoder_output_activation':[("relu","MSE")],
     'loss':["BCE"],
     'eval':["MSE"],
 }
 
-# ── (2) FULL upstream search grid — uncomment + comment block (1) above ───
+# (2) FULL upstream search grid: uncomment + comment block (1) above
 # parameters = {
 #     'beta'       :[-0.3,-0.1,0.0,0.1,0.3],
 #     'lr'         :[0.1,0.01,0.001,0.0001],
@@ -122,7 +122,7 @@ def plot_autoencoding_image(ae,test,train,plotmode):
     if 'plot' not in mode:
         return
     # simple_genetic_search returns None when grid_search.log already has limit-many
-    # entries (short-circuit). Saved model is on disk at trial_t<N>/net0.h5 — skip
+    # entries (short-circuit). Saved model is on disk at trial_t<N>/net0.h5: skip
     # auto-plot here and instruct user to invoke `tools/analysis/replot.py` against the
     # saved model_dir manually. Avoids crashing the whole pipeline post-train.
     if ae is None:
@@ -232,8 +232,8 @@ def run(path,train,val,parameters,train_out=None,val_out=None,):
             # With LIMIT=1 the search never records a best trial, because it
             # updates the best only while len(open_list) < limit
             # (model/train/hyperparameters.py). The trained network saved itself to
-            # `path` at the end of train(), so it loads from there. Found
-            # 2026-10-06; every run before only printed this error.
+            # `path` at the end of train(), so it loads from there.
+            # Without this, the run only prints this error.
             print("ERROR: Model was not returned by simple_genetic_search; "
                   "loading the network that train() saved to", path)
             ae = model.model.load(path)
@@ -291,7 +291,7 @@ def _apply_env_overrides(parameters, *, knobs=tuple(_ENV_KNOBS)):
 
     MIN_TEMPERATURE is the floor the Gumbel temperature anneals down to.
     The default 0.7 never gets near-discrete, so the decoder learns to read
-    fractional codes and rounding at test time destroys the reconstruction —
+    fractional codes and rounding at test time destroys the reconstruction,
     which looks like a uniform autoencoding_test.png rather than a grid.
 
     LAYER is the width of the dense stack feeding the attention. 200 was
@@ -332,7 +332,7 @@ def puzzle(aeclass="FirstOrderAE",type='mnist',width=3,height=3,U=None,A=None,P=
     val   = objects[int(len(objects)*0.9):int(len(objects)*0.95)]
     test  = objects[int(len(objects)*0.95):]
 
-    # SPEC C15: out/<domain>/<category>/<run_tag>/ — submit.sh may pre-compose
+    # Layout: out/<domain>/<category>/<run_tag>/. submit.sh may pre-compose
     # the per-job dir into JOB_OUT_DIR; else we compose via model.paths.resolved_out_dir.
     _U  = parameters.get('U', [default_parameters.get('U', 'x')])[0]
     _A  = parameters.get('A', [default_parameters.get('A', 'x')])[0]
@@ -492,7 +492,7 @@ def labeled_objects(aeclass="FirstOrderAE", U=None, A=None, P=None,
     num_states = len(images)
     print(f"Loaded {num_states} states, {num_objs} objects each")
 
-    # --- Same preprocessing pipeline as blocksworld ---
+    # Same preprocessing pipeline as blocksworld
     picsize      = np.array(PICSIZE)
     picsize_grid = (picsize // 5).astype(int)        # [40, 60, 0]
     Y, X         = picsize_grid[0], picsize_grid[1]  # Y=40, X=60
@@ -574,7 +574,7 @@ def vidvrd(aeclass="FirstOrderSAE", U=None, A=None, P=None,
     default_parameters["activation"] = "self.blocks_activation"
     default_parameters["epoch"]      = epoch
     # Env-overridable hyperparameters. Default = encoder-collapse-resistant
-    # settings tuned for full-dataset realistic-image domains (SPEC §C6).
+    # settings tuned for full-dataset realistic-image domains.
     # For tiny overfit datasets (one video), match the MNIST baseline:
     #   LR=0.001 PREENC_LAYERS=0 ZEROSUPPRESS=0.
     parameters['preencoder_layers']            = [int(os.environ.get('PREENC_LAYERS', 2))]
@@ -651,7 +651,7 @@ def vidvrd(aeclass="FirstOrderSAE", U=None, A=None, P=None,
         # SPLIT_GROUP, a regex on the clip name, keeps one session in one
         # split, so val and test show sessions that training never saw.
         # SPLIT_VAL_FILE and SPLIT_TEST_FILE name the clips of val and test
-        # instead, for the official splits of SE and VidVRD (2026-10-30).
+        # instead, for the official splits of SE and VidVRD.
         _val_file = os.environ.get("SPLIT_VAL_FILE") or None
         _test_file = os.environ.get("SPLIT_TEST_FILE") or None
         train, val, test, split_info = split_states(
@@ -699,8 +699,8 @@ def vidvrd(aeclass="FirstOrderSAE", U=None, A=None, P=None,
     plot_autoencoding_image(ae, test, train, "blocks")
 
     # The test clips, scored with the weights that were saved: those of the
-    # best val epoch under KEEP_BEST=1, else those of the last epoch. Added
-    # 2026-10-06, because no run at patch 48 had a test number.
+    # best val epoch under KEEP_BEST=1, else those of the last epoch.
+    # This gives each run a test number.
     from model.train.baseline import mean_baseline, reconstruction_scores
     _scores = reconstruction_scores(test, ae.autoencode(test, batch_size=1000))
     _base = mean_baseline(train, test)

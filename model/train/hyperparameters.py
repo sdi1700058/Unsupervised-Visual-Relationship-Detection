@@ -14,7 +14,7 @@ class SignalInterrupt(Exception):
         raise self
 
 signal.signal(signal.SIGUSR2,SignalInterrupt)
-# B16: also trap SIGINT (ssh ctrl+c on the compute node), SIGTERM (SLURM kill),
+# Also trap SIGINT (ssh ctrl+c on the compute node), SIGTERM (SLURM kill),
 # and SIGUSR1 (SLURM pre-timeout warning via #SBATCH --signal=B:USR1@<sec>) so
 # that nn_task gets a chance to save the partial model before the process dies.
 signal.signal(signal.SIGINT,  SignalInterrupt)
@@ -101,7 +101,7 @@ def stream_read_json(fn):
 # single iteration of NN training
 def nn_task(network, path, train_in, train_out, val_in, val_out, parameters):
     net = network(path,parameters=parameters)
-    # B17: write a plain-CSV training history next to net0.h5 so timed-out /
+    # Write a plain-CSV training history next to net0.h5 so timed-out /
     # interrupted runs still leave a learning curve on disk.  Uses Keras's
     # standard CSVLogger; appended to net.callbacks before train() runs.
     try:
@@ -120,7 +120,7 @@ def nn_task(network, path, train_in, train_out, val_in, val_out, parameters):
                   save=True,
                   **parameters,)
     except (SignalInterrupt, KeyboardInterrupt) as e:
-        # B16: save the partial net before the process dies.
+        # Save the partial net before the process dies.
         print(f"[nn_task] interrupt received ({type(e).__name__}); saving partial model to {path}")
         try:
             net.save()

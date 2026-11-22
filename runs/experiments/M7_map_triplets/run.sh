@@ -1,5 +1,5 @@
 #!/bin/sh
-# M7 -- mean average precision on relation triplets, the metric the field
+# M7: mean average precision on relation triplets, the metric the field
 # reports. Run from the repository root:
 #
 #     sh runs/experiments/M7_map_triplets/run.sh
@@ -9,7 +9,7 @@
 #
 # Nothing here trains a model or touches a GPU. Every condition is given
 # ground-truth tubelets, so every one of them sits in VrdONE's
-# oracle-trajectory regime (EVAL.md 5.4).
+# oracle-trajectory regime.
 set -e
 
 # Every path below is relative to the repository root, and the header says to

@@ -39,7 +39,7 @@ class TestDistinctLatents(unittest.TestCase):
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def test_an_all_zero_export_reads_as_one_distinct_code(self):
-        """The exact shape of the four dead files found on 2026-09-05."""
+        """The exact shape of a dead export file."""
         path = write_export(os.path.join(self.dir, "dead.npz"),
                             np.zeros((105, 200), dtype="int8"))
         facts = liveness.export_facts(path)
@@ -114,7 +114,7 @@ class TestSurvey(unittest.TestCase):
 
 
 class TestValLossCorrelation(unittest.TestCase):
-    """The 2026-09-05 finding: a degenerate loss plateau means a dead latent."""
+    """A degenerate loss plateau means a dead latent."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()

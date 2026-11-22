@@ -1,13 +1,12 @@
 """An empty plan is valid, and it is not a planned window.
 
-`bfs.search` carries this guard and records what it cost: **108 of 385
-recorded rows were `reachability=True` with `plan_length=0`**, and one run
-reported "6 of 12 solved" where the true count of planned windows was zero.
+`bfs.search` carries this guard. Without it, a run reports solved windows
+where the true count of planned windows is zero.
 
 When the two endpoint frames encode the same latent, the empty plan is
 genuinely the shortest plan, so returning success is arithmetically correct
-and reporting it as a solved window is not. Neither `pddl/planner.py` nor
-`ama3/planner.py` had the guard, so both were still producing that row.
+and reporting it as a solved window is not. `pddl/planner.py` and
+`ama3/planner.py` carry the same guard.
 
 The guard sits first in `_solve`, before the domain is written and before any
 external planner is called, which is what lets this run with no Fast Downward

@@ -4,9 +4,9 @@
 
 name : fosae
 dependencies:
-  # Sherlock pins python/3.6.1 (workbench/scripts/train/sherlock_config.sh); this env is
+  # Sherlock pins python/3.6.1. This env is
   # one minor version ahead, so 3.7-only syntax passes here and fails there.
-  # Run `python3 workbench/scripts/check_py36.py --root .` before pushing anything on
+  # Check the code for Python 3.6 syntax before you run anything on
   # the cluster path.
   - python=3.7
   - pip

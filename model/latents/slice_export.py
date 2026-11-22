@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Cut one clip out of a multi-clip export, so windows stop crossing videos.
 
-**The defect this exists for.** `export_latents.py` writes every frame of every
-clip into one flat sequence. H14's export is 8,610 frames from **88 clips**,
-with **87 boundaries** inside it. Every windowing tool in this project slides
+`export_latents.py` writes every frame of every
+clip into one flat sequence. H14's export is 8,610 frames from 88 clips,
+with 87 boundaries inside it. Every windowing tool in this project slides
 blindly along that axis, so a window straddling a boundary pairs the last frame
-of one video with the first frame of another — a transition that never
+of one video with the first frame of another: a transition that never
 happened, scored as if it had.
 
 At window 8 that is 609 of 8,602 possible starts, about 7%. It is not a
@@ -19,8 +19,7 @@ the boundaries are recoverable exactly.
     python3 model/latents/slice_export.py IN.npz --all --out-dir eval/exports/h14
 
 Every array with one row per frame is sliced together, so `latents`,
-`gt_boxes` and `decoded_boxes` cannot drift apart — the failure `SPEC.md` V28
-records. Scalars are copied through.
+`gt_boxes` and `decoded_boxes` cannot drift apart. Scalars are copied through.
 
 numpy and the standard library only, so it runs on Sherlock's Python 3.6.
 """

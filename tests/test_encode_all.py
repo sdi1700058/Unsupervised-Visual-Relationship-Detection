@@ -2,7 +2,7 @@
 
 `export_latents.py` could not run on a real clip set: `encode_all` passed
 all 14,314 states of the KIT role clips to `ae.encode` in one call and the
-job was killed at 8 GB on 2026-10-10. Batching changes no number, so the
+job ran out of memory at 8 GB. Batching changes no number, so the
 tests pin that the batched answer equals the whole-array answer.
 """
 

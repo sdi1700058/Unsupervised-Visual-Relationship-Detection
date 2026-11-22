@@ -4,8 +4,7 @@
 puts every "before" state first and every "after" state second, then cut that
 array 90/5/5. Val therefore held the "after" frames of the last clips, and
 frame t+1 of one pair is frame t of the next pair in the same clip, so nearly
-every val state was also a training state. Found 2026-10-03 while planning
-the rung runs, and confirmed by an adversary from `model/train/strips.py:622-628`.
+every val state was also a training state.
 
 `SPLIT=clip` gives each clip to exactly one split. The default is unchanged,
 so earlier runs reproduce. `model/loaders/split.py` imports nothing from
@@ -49,10 +48,10 @@ def _session_clips(sessions):
 
 
 class TestAssignByGroup(unittest.TestCase):
-    """SPLIT_GROUP keeps one session in one split. Added 2026-10-05.
+    """SPLIT_GROUP keeps one session in one split.
 
-    HA-ViD windows load in sorted name order, so the 4 val windows of the
-    2026-10-03 runs came from session S25, which training also held. A
+    HA-ViD windows load in sorted name order, so a plain cut can put the val
+    windows in a session that training also holds. A
     regex on the clip name names its group, and whole groups go to val and
     test, so a val clip shows a session that training never saw.
     """
@@ -170,7 +169,7 @@ class TestFramesOf(unittest.TestCase):
 
 
 class TestAssignByLists(unittest.TestCase):
-    """Two list files name the val and the test clips. Added 2026-10-30.
+    """Two list files name the val and the test clips.
 
     The official splits of SE and VidVRD name their test clips. No regex on
     the clip name picks them out: no prefix of the clip name tells the train

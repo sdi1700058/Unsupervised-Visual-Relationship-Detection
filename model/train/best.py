@@ -1,6 +1,6 @@
 """Keep the weights of the epoch with the lowest val value.
 
-Found 2026-10-06: the runs at patch 48 reached their lowest val BCE near
+The runs at patch 48 reached their lowest val BCE near
 epoch 1,000 of 5,000 and overfit after it, while every run saved only the
 weights of its last epoch, so the best weights could not be tested.
 `model.model` updates a keeper each epoch when `KEEP_BEST=1` and restores

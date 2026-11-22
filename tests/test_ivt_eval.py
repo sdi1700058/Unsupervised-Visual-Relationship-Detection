@@ -38,7 +38,7 @@ def _have_ivtmetrics():
 
 NEED_IVT = unittest.skipUnless(_have_ivtmetrics(), "no ivtmetrics")
 
-# ------------------------------------------------------- hand scenario
+# hand scenario
 #
 # Columns, sorted: k0 (cup, on, hand), k1 (hand, in, cup), k2 (hand, on, cup).
 CLASSES = [("cup", "on", "hand"), ("hand", "in", "cup"), ("hand", "on", "cup")]
@@ -238,7 +238,7 @@ class TestDecomposeOnce(unittest.TestCase):
                 gc.enable()
 
 
-# ------------------------------------------------------------ predictors
+# predictors
 
 def _ivt_rung(root):
     """The toy rung of `test_triplet_eval.py` with two classes.

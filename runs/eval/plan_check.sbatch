@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Decode the plans of each source and judge them valid (plan 4b).
+# Decode the plans of each source and judge them valid.
 #
 #   sbatch --export=ALL,LIST=<list.txt> runs/eval/plan_check.sbatch
 #

@@ -1,10 +1,9 @@
 """A reconstruction loss means nothing without the loss of a trivial model.
 
-The author judges the rung runs by eye from `training_curve.png`. A val BCE of
+A reader judges the rung runs by eye from `training_curve.png`. A val BCE of
 0.12 says nothing alone, so each run writes `baseline.json`: the BCE and MSE a
 model would score if it always predicted the mean training state. A curve
-under that line learned more than the average frame. Added 2026-10-03, plan
-`notes/plans/2026-10-03-train-the-rungs.md` (archived, see workbench/ARCHIVE.md) step 1.0b.
+under that line learned more than the average frame.
 
 The model's `BCE` metric is Keras `binary_crossentropy` over the flattened
 state, clipped to [1e-7, 1 - 1e-7], averaged over features and then over
@@ -64,7 +63,7 @@ class TestBceFloor(unittest.TestCase):
     rounded to 0 and 1 (model/loaders/mnist_digits.py:8-9), so the sentinel
     reaches 1e-07. Video patches are equalised and stretched into values
     between 0 and 1 (model/loaders/image.py), so a perfect copy still scores
-    the mean binary entropy of its targets. Added 2026-10-05.
+    the mean binary entropy of its targets.
     """
 
     def test_binary_targets_have_a_floor_of_zero(self):
@@ -89,7 +88,7 @@ class TestChunkedScoringMatchesWholeArrayFormulas(unittest.TestCase):
     Each test compares the chunked function against the original whole-array
     formula. The reference formula is written again here, matching the
     function before the chunked edit. The compared arrays are random states
-    of shape (2503, 3, 7) with values between 0 and 1. Added 2026-10-31, fix C1.
+    of shape (2503, 3, 7) with values between 0 and 1.
     """
 
     STATES_SHAPE = (2503, 3, 7)

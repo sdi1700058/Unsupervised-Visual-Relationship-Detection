@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 """The reconstruction error of the image part and of the box part, apart.
 
-WHY. A FOSAE video state holds, for each object, its image patch and then a
+A FOSAE video state holds, for each object, its image patch and then a
 one-hot code of its box. The box code is 51 per cent of the loss at patch 8
-and 3 per cent at patch 48 (`git show 56dac44:experiments/G5_patch_size/
-README.md`). So a whole-vector MSE or BCE is not comparable across patch
-sizes, and an adversary showed on 2026-10-05 that the overfit table invited
-that comparison. The image part alone is comparable. Plan
-`notes/plans/2026-10-04-overfit-viability.md`, Task 5.
+and 3 per cent at patch 48. So a whole-vector MSE or BCE is not comparable across patch
+sizes. The image part alone is comparable.
 
     python3 tools/analysis/image_error.py RUN_DIR [RUN_DIR ...]
 

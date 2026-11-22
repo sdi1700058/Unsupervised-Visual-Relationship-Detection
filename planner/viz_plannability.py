@@ -28,7 +28,7 @@ def as_float(value):
         return None
 
 
-# One function for this column across the project, since 2026-09-07.
+# One function for this column across the project.
 from planner.plan_score import truthy as is_true   # noqa: E402,F401
 
 
@@ -200,7 +200,7 @@ def main(argv=None):
 
     # Counted per WINDOW, not per row. A row is one window scored by one
     # method, so with three methods running, counting rows triples every
-    # figure and calls the result "windows" -- the mistake
+    # figure and calls the result "windows": the mistake
     # `planner/e1_summary.py` was written to stop making.
     windows = {(r.get("export"), r.get("init"), r.get("goal")) for r in rows}
     solved = {(r.get("export"), r.get("init"), r.get("goal")) for r in rows

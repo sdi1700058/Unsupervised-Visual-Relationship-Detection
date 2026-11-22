@@ -54,7 +54,7 @@ def _inst(triplet, duration, sub=HAND, obj=CUP, score=None):
     return out
 
 
-# ------------------------------------------------------- small scenarios
+# small scenarios
 
 @NEED_OFFICIAL
 class TestSmallScenarios(unittest.TestCase):
@@ -147,7 +147,7 @@ class TestSmallScenarios(unittest.TestCase):
         self.assertEqual(got, {"a": 1.0, "b": 0.0})
 
 
-# ----------------------------------------------------- loading the clones
+# loading the clones
 
 class TestEvaluatorLoading(unittest.TestCase):
 
@@ -190,7 +190,7 @@ class TestEvaluatorLoading(unittest.TestCase):
             te.load_evaluator(spec)
 
 
-# ------------------------------------------------- toy rung: data on disk
+# toy rung: data on disk
 
 def _doc(video_id, n_frames=10, relations=((0, 1, "on", 2, 6),)):
     """A clip in the VidVRD form: a big hand (tid 0) and a small cup (tid 1).
@@ -260,7 +260,7 @@ def _toy_rung(root, train=("t1", "t2", "t3"), val=("v1",), test=("s1",)):
     return {"name": "se", "export": export, "truth": truth, "split": split}
 
 
-# ------------------------------------------- truth reader and predictors
+# truth reader and predictors
 
 class TestCopiedTruthAndPredictors(unittest.TestCase):
 
@@ -293,7 +293,7 @@ class TestCopiedTruthAndPredictors(unittest.TestCase):
         self.assertEqual(hand_first[0]["duration"], (0, 10))
 
 
-# ----------------------------------------------- split, export and slots
+# split, export and slots
 
 class TestSplitExportSlots(unittest.TestCase):
 
@@ -341,7 +341,7 @@ class TestSplitExportSlots(unittest.TestCase):
         self.assertEqual(te.slot_box_mismatches(_doc("s1"), clip, 3), (20, 1))
 
 
-# ------------------------------------------------------------ the probe
+# the probe
 
 class TestRelationCounts(unittest.TestCase):
 
@@ -550,7 +550,7 @@ class TestDatasetSpec(unittest.TestCase):
         self.assertEqual(spec["truth"], "/root/t")
 
 
-# ------------------------------------------------------- the whole run
+# the whole run
 
 @NEED_BOTH
 class TestRunDataset(unittest.TestCase):
@@ -672,7 +672,7 @@ class TestChoiceB(unittest.TestCase):
 
 
 def _old_metrics():
-    """A metrics file of 2026-10-25: no m1 routes, no fosae_names row."""
+    """An older metrics file: no m1 routes, no fosae_names row."""
     official = dict((k, 0.5) for k in ("mAP", "R@50", "R@100", "P@1",
                                        "P@5", "P@10"))
     rows = [{"clips": c, "predictor": p, "n_clips": 1, "n_instances": 1,
@@ -743,7 +743,7 @@ class TestRunRefusals(unittest.TestCase):
             te.main(["--out", tmp, "--tables"])
 
 
-# ------------------------------------------------------------- figures
+# figures
 
 def _have_matplotlib():
     try:

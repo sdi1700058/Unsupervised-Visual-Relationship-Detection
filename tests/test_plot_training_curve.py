@@ -1,10 +1,11 @@
 """The curve plot draws the trivial model's loss when a run recorded it.
 
-`model/train/strips.py vidvrd()` writes `baseline.json` beside `training_history.csv`
-from 2026-10-03, the loss of a model that always predicts the mean training
+`model/train/strips.py vidvrd()` writes `baseline.json` beside
+`training_history.csv`, the loss of a model that always predicts the mean
+training
 state. `tools/analysis/plot_training_curve.py` reads it and draws it as horizontal
-lines, so the author can see by eye whether a curve fell below it. A run from
-before that day has no such file and must still plot.
+lines, so a reader can see by eye whether a curve falls below it. An older
+run has no such file and must still plot.
 """
 
 import importlib.util
@@ -56,8 +57,7 @@ class TestLatentFrom(unittest.TestCase):
 
     model/model.py build_decoder skips the latent through the pre-encoder
     until epoch * preencoder_delay and fades it in by twice that, so a curve
-    before that epoch does not measure FOSAE. Found 2026-10-04 from a jump at
-    epoch 600 in all eight rung runs.
+    before that epoch does not measure FOSAE.
     """
 
     def test_the_mark_is_twice_the_delay_in_epochs(self):

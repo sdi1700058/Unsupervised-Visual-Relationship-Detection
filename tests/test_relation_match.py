@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The relation-matching metric the supervisors sketched on 2026-09-15.
+"""The relation-matching metric that the supervisors sketched.
 
-THE RECORD, `notes/thesis/SUPERVISOR.md` section 4, quoted rather than
+The record of the supervisors' proposal, quoted rather than
 paraphrased:
 
     Πώς αντιστοιχίζουμε σχέσεις;(σχέση ομοιότητας η οποία μεγιστοποιείται
@@ -16,25 +16,25 @@ paraphrased:
 
 Three things, in their order: a similarity maximised when the participating
 objects coincide and only those; a matching over R(O) and R'(O) that
-maximises total similarity; and the MEAN SIMILARITY OF THE MATCHED PAIRS as
+maximises total similarity; and the mean similarity of the matched pairs as
 the metric.
 
-WHY THIS AND NOT A PUBLISHED TRIPLET mAP. S3 asks for a published metric
-first, and the published route cannot score FOSAE output at all. Measured
-2026-09-21: `metrics/m7_map.py:356` compares triplets by exact tuple
-equality, and that tuple carries the predicate as a STRING such as `next_to`,
+Why this and not a published triplet mAP: S3 asks for a published metric
+first, and the published route cannot score FOSAE output at all.
+`metrics/m7_map.py:356` compares triplets by exact tuple
+equality, and that tuple carries the predicate as a string such as `next_to`,
 while `metrics/fol.py:100` names every FOSAE predicate `pred_{p}`. A
 numbered predicate never equals a named one, and no amount of data changes
 that.
 
-**The supervisors' sketch is not a workaround for that. It is the right tool,
-and the reason is in their own sentence.** It scores a relation by WHICH
-OBJECTS TAKE PART, not by what the relation is called. FOSAE's predicates are
+The supervisors' sketch is not a workaround for that. It is the right tool,
+and the reason is in their own sentence. It scores a relation by which
+objects take part, not by what the relation is called. FOSAE's predicates are
 unsupervised and anonymous by construction, so a metric that ignores the name
 is the only kind that can score them without first fitting a name mapping,
 and fitting a mapping is itself a model that would have to be held out.
 
-S8 IS A GATE AND THESE TESTS ARE IT. The supervisors asked for small worlds
+S8 is a gate, and these tests are the gate. The supervisors asked for small worlds
 where only the relation-extraction result exists, to check the metric returns
 what a reader expects, INCLUDING on cases built to make it wrong.
 """
@@ -164,21 +164,21 @@ class TestTheRecordsMetric(unittest.TestCase):
 class TestS8TheMetricMustReturNAWrongAnswerOnPurpose(unittest.TestCase):
     """The gate. A metric never made to fail has not been tested.
 
-    `notes/thesis/SUPERVISOR.md` section 4 asks for small worlds holding only
+    The supervisors' proposal asks for small worlds holding only
     the relation-extraction result, to see whether the metric answers as a
     reader would expect. These are those worlds, and the first one is the
     case where the record's own metric answers wrongly.
     """
 
     def test_ONE_CORRECT_GUESS_OUT_OF_A_HUNDRED_TRUTHS_SCORES_A_PERFECT_ONE(self):
-        """THE DEFECT IN THE RECORD'S METRIC, and it is not small.
+        """The defect in the proposed metric, and it is not small.
 
         The estimate holds ONE relation and it is right. The truth holds a
         hundred. Only one pair can be matched, its similarity is 1.0, and the
         mean over matched pairs is therefore 1.0.
 
-        **A system that finds one relation in a hundred scores the same as a
-        system that finds all hundred.** The metric rewards silence.
+        A system that finds one relation in a hundred scores the same as a
+        system that finds all hundred. The metric rewards silence.
         """
         truth = [(i, i + 1) for i in range(100)]
         lucky = [(0, 1)]

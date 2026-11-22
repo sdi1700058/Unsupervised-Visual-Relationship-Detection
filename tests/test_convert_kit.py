@@ -1,10 +1,10 @@
 """KIT Bimanual into the VidVRD format the training builder reads.
 
-Plan `notes/plans/2026-10-03-train-the-rungs.md` (archived, see workbench/ARCHIVE.md) step 2.3. KIT ships per frame
+KIT ships per frame
 `2d_objects/frame_N.json`, a list of detections, each with `bounding_box`
 `{x, y, w, h}` normalised to the image and `candidates`, the first holding
 `class_name` and `certainty`. There is no track id, and one class can appear
-twice in a frame. Measured 2026-10-03 on 6,252 boxes of three takes: read as a
+twice in a frame. On 6,252 boxes of three takes, read as a
 corner, 959 boxes run past the frame edge; read as a centre, none do. So
 `x, y` is the box centre, as YOLO writes it.
 """

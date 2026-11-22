@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# verify_archive.sbatch — is a download, and its unpacked copy, correct?
+# verify_archive.sbatch: is a download, and its unpacked copy, correct?
 #
 #   sbatch --job-name=verify-easg runs/data/verify_archive.sbatch \
 #       data/video/easg/raw/EASG.zip data/video/easg/ext --images
@@ -27,7 +27,7 @@ if [ $# -gt 0 ] && [ "$1" != "--images" ]; then
     shift
 fi
 ARGS+=("$@")
-# PYTHON 3.9, NOT THE 3.6 VENV. Measured 2026-09-29: EASG.zip's ZIP64
+# Python 3.9, not the 3.6 venv: EASG.zip's ZIP64
 # locator records 0 disks where the format expects 1, and Python 3.6's zipfile
 # refuses that as "zipfiles that span multiple disks are not supported" while
 # 3.9 opens it. That is a quirk of the writer, not corruption.

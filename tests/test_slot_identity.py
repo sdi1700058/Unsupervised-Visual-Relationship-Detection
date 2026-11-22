@@ -6,18 +6,18 @@ one slot and the vacated tail becomes padding. FOSAE learns its predicates on
 slot positions, so if slot 1 holds the dog in frame `i` and the frisbee in frame
 `i+1`, the transition it trains on is not the transition that happened.
 
-Measured on the VidVRD production read: **138 adjacent pairs change the slot
-name order and 15 change the object count.**
+Measured on the VidVRD production read: 138 adjacent pairs change the slot
+name order and 15 change the object count.
 
 VidVRD ships `tid`, a per-clip track id, and the loader used it only to look up
-a category name. Action Genome ships no instance id at all -- verified against
+a category name. Action Genome ships no instance id at all: verified against
 `object_bbox_and_relationship.pkl`, 288,782 frames, whose object dicts carry
 `class`, `bbox`, `visible`, three relationship lists and `metadata`, and whose
-`metadata['tag']` is `<vid>/<class>/<frame>`. **No class appears twice in any
-frame of the 288,782**, so within a video the class name *is* the instance key.
+`metadata['tag']` is `<vid>/<class>/<frame>`. No class appears twice in any
+frame of the 288,782, so within a video the class name *is* the instance key.
 
-Decided 2026-09-07, the same shape as the adjacency fix of the day before:
-**count always, pin only under `STRICT_ADJACENCY=1`.** The default keeps the
+The rule has the same shape as the adjacency rule:
+count always, pin only under `STRICT_ADJACENCY=1`. The default keeps the
 area order, so every existing run reproduces; the flag pins each identity to one
 slot for the whole clip.
 
@@ -106,9 +106,8 @@ class LoaderCase(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="slotid-")
         # Registered before the next line, not in tearDown. unittest skips
         # tearDown when setUp raises, and _stub_model raises whenever the
-        # stub targets are not importable. Measured 2026-09-18: that path
-        # leaked 24 directories for each run of tools/check_docs.py (archived, see workbench/ARCHIVE.md), which
-        # the notes gate runs at SessionStart and before every commit.
+        # stub targets are not importable. That path
+        # leaks a temporary directory on each run.
         self.addCleanup(shutil.rmtree, self.tmp, True)
         _stub_model(self.tmp)
 
@@ -127,9 +126,7 @@ class LoaderCase(unittest.TestCase):
         os.environ["STRICT_ADJACENCY"] = "1" if on else "0"
 
 
-# --------------------------------------------------------------------------
 # VidVRD
-# --------------------------------------------------------------------------
 
 def _box(x, y, side):
     return {"xmin": x, "ymin": y, "xmax": x + side, "ymax": y + side}
@@ -264,7 +261,7 @@ class TestVidVRDMissingTid(VidVRDCase):
         self.assertEqual(mod.last_load_metadata["slots"]["placed_by_area"], 2)
 
     def test_the_fallback_is_printed(self):
-        """A count nobody reads is the same disease as no count."""
+        """A count that nobody reads is the same fault as no count."""
         self.strict()
         import io
         import contextlib

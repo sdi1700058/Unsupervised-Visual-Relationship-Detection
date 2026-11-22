@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# smoke_test.sh — Verify FOSAE install: package import, config, path utils.
+# smoke_test.sh: Verify FOSAE install: package import, config, path utils.
 # Usage: bash smoke_test.sh
 # For a full training check:
 #   python3 model/train/strips.py learn puzzle FirstOrderAE mnist 3 3 None None None 100
 #
-# The AECLASS comes FIRST. model/train/strips.py::main dispatches positionally into
+# The AECLASS comes first. model/train/strips.py::main dispatches positionally into
 # puzzle(aeclass, type, width, height, U, A, P, num_examples), so dropping it
 # shifts every argument left and the run dies on `import model.loaders.3`.
 # The three Nones matter for the same reason: a bare `... mnist 3 3 100` sets
 # U=100, not num_examples=100, and trains a 100-unit model on the full set.
-# workbench/scripts/train/submit.sh:140 composes the same command the same way.
+# The training submit script composes the same command the same way.
 
 set -eo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

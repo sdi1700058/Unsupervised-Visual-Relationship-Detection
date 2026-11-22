@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# unpack_ssv2.sbatch — unpack SSv2's 220,847 videos, the frames under Something-Else
+# unpack_ssv2.sbatch: unpack SSv2's 220,847 videos, the frames under Something-Else
 #
 #   sbatch --job-name=ssv2-unpack runs/data/unpack_ssv2.sbatch
 #
-# WHY. runs/data/convert_something_else.sbatch (the C.4 unpack step) reads its webm
+# runs/data/convert_something_else.sbatch reads its webm
 # source from data/video/ssv2/ext; this script rebuilds that directory from
 # the raw gzip parts after a $SCRATCH purge removes it.
 #

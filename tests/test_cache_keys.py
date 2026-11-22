@@ -34,7 +34,7 @@ ROOT = os.path.abspath(ROOT)
 # import first and falls back to loading the file only on ImportError, so a
 # stub left behind makes that import succeed and hands the real oracle tests a
 # `_scale_bbox_to_canvas` that returns None. That is what happened when this
-# file was first written -- eleven tests in three other files went red.
+# file was first written: eleven tests in three other files went red.
 _STUBBED = ("model", "model.loaders", "model.paths",
             "model.loaders.labeled_objects", "model.loaders.cache")
 

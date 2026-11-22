@@ -2,12 +2,9 @@
 # KIT Bimanual role clips, one for each manipulation cycle of a hand, from
 # takes 0 to 9 of the nine tasks of subjects 2 to 6.
 #
-# Plan workbench/notes/plans/2026-10-05-dataset-fixes.md, F5
-# (archived, see workbench/ARCHIVE.md). Take 0 alone
-# gave 43 cycles with all three roles on 2026-10-05, too few to hold out two
-# whole subjects, so it took takes 0 to 4, and on 2026-10-06 the author asked
-# for all ten, because KIT stayed the weakest. It unpacks the RGB of
-# those takes first; unzip -n skips what is on disk. Each take fits its own
+# Take 0 alone gives 43 cycles with all three roles, too few to hold out two
+# whole subjects, so the job uses all ten takes. It unpacks the RGB of
+# those takes first, and unzip -n skips what is on disk. Each take fits its own
 # camera, and a take whose held-out error is above 10 px is dropped.
 #
 #   sbatch runs/data/convert_kit3d_roles.sbatch
@@ -16,15 +13,14 @@
 # kit3d-roles-takes0-9.txt: a rerun diffs its output against the tracked list
 # by hand before replacing it.
 #
-# TWO TRAPS, both found on 2026-10-10.
+# Two traps.
 #
-# `--ids-out` wrote `kit3d-roles.txt` until that day, which is the list of 98
-# clips of takes 0 to 4 that `workbench/scripts/train/f6_rungs48.sh` still names. This
-# script converts takes 0 to 9 and writes 199, so it silently overwrote that
-# list on 2026-10-06 and the author restored it by hand. It writes
-# `kit3d-roles-takes0-9.txt` now, which is the list `learnability.sh` uses.
+# `kit3d-roles.txt` is the list of 98 clips of takes 0 to 4 that older
+# training scripts name. This script converts takes 0 to 9 and writes 199
+# clips, so it writes `kit3d-roles-takes0-9.txt`, the list that
+# `learnability.sh` uses, and leaves the older list alone.
 #
-# Rerunning this does NOT update any npz. The bake never reads
+# Rerunning this does not update any npz. The bake never reads
 # `relation_instances` (`grep -c relation model/loaders/vidvrd.py`
 # answers 0) and `train_rung.sh` skips a bake whose npz is on disk. A run that
 # needs the new relations needs its npz deleted first.

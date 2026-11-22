@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tools/analysis/replot.py — re-run the ORIGINAL-AUTHOR visualisation suite
+"""tools/analysis/replot.py: re-run the ORIGINAL-AUTHOR visualisation suite
 (`plot_autoencoding_image` + `show_summary`, both from model/train/strips.py) on a
 saved model WITHOUT retraining.
 
@@ -85,7 +85,7 @@ def _load_video(model_dir, domain, num):
 
     # A run trained with SPLIT=clip names its val and test clips in the
     # manifest. Its test pictures then come from the test clips only, so the
-    # render_test.png the author looks at shows clips the model never saw.
+    # render_test.png shows clips the model never saw.
     # Without that record, any state of the npz may land in either set.
     split_info = manifest.get("split_info") or {}
     rng = np.random.RandomState(0)

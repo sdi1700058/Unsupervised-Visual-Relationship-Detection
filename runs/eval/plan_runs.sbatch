@@ -3,7 +3,7 @@
 # and planner. Run runs/eval/evaluate.sbatch first: it writes the runs list
 # and the oracle source.
 #
-#   sbatch --array=0-39 --export=ALL,DS=se,OUT=workbench/eval/pipeline/2026-11-01 \
+#   sbatch --array=0-39 --export=ALL,DS=se,OUT=workbench/eval/pipeline/<date> \
 #          runs/eval/plan_runs.sbatch
 #
 # Sources: rep1, rep2, rep3 (output), oracle (ground truth), random (seed 0).

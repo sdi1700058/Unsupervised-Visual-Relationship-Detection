@@ -3,7 +3,7 @@
 
 The planner's intermediate states are almost never latents the model actually
 produced. `Export.boxes_for` therefore decodes them by falling back to the
-**Hamming-nearest observed latent**. That makes one property decisive: does
+Hamming-nearest observed latent. That makes one property decisive: does
 Hamming distance in the latent track distance in the world?
 
 If it does, a fallback lands near the truth and the plan decodes sensibly. If
@@ -20,7 +20,7 @@ every frame perfectly while ordering the frames arbitrarily in Hamming space.
     python3 metrics/latent_geometry.py eval/exports/ --csv eval/geom.csv
 
 Measured on ILSVRC2015_train_00005005, against planner error from the same
-windows (see notes/docs/EVAL.md 4.8):
+windows:
 
     oracle       spearman +0.651   nn error  2.57 px   planner mse  13.67
     trained P10  spearman +0.356   nn error  6.10 px   planner mse 101.44
@@ -78,27 +78,25 @@ def score(path):
 
 
 def temporal_fidelity(latents, ks=(2, 4, 7, 10), samples=12, max_states=4000):
-    """Does latent path length track real time? `SPEC.md` V35.
+    """Does latent path length track real time?
 
-    **NOT VALIDATED AS A PREDICTOR OF PLANNER ERROR. Read this before using
-    it.** It was shipped claiming to predict planner error where `spearman`
-    does not. Tested across 8 clips of one model, spanning fidelity 0.00 to
-    1.00, it correlates **+0.238** with `mse_ratio` — the **wrong sign** — and
-    `spearman` does better at **-0.452**. The clip with perfect fidelity 1.00
+    Not validated as a predictor of planner error. Read this before using
+    it. Tested across 8 clips of one model, spanning fidelity 0.00 to
+    1.00, it correlates +0.238 with `mse_ratio`: the wrong sign, and
+    `spearman` does better at -0.452. The clip with perfect fidelity 1.00
     had the *worst* ratio of the eight, 265.
 
-    The n=3 evidence that looked convincing compared **different models on one
-    clip**; the n=8 test compares **one model across clips**. Whatever it
+    The n=3 evidence that looked convincing compared different models on one
+    clip, and the n=8 test compares one model across clips. Whatever it
     separates, it is not clip-level plannability, and the between-model claim
     now rests on three points and should not be leaned on either.
 
-    What it does measure, and this part holds: **whether latent path length
-    tracks real time.** It tracks `plan_length` almost exactly (fidelity 1.00
+    What it does measure, and this part holds: whether latent path length
+    tracks real time. It tracks `plan_length` almost exactly (fidelity 1.00
     gives 6-step plans, 0.00 gives 0-step plans), which is close to true by
     construction. Plan length simply does not determine interpolation error.
 
-    Use it to describe a code, not to rank one. This is the second screen in
-    this project to be narrowed after shipping; see V26 for the first.
+    Use it to describe a code, not to rank one.
 
     Measured on identical frames, median observed-graph steps between frames
     *k* apart::
@@ -108,19 +106,19 @@ def temporal_fidelity(latents, ks=(2, 4, 7, 10), samples=12, max_states=4000):
         trained P10    2     4     6     9          0.86
         trained P5     1     2     4     4          0.57
 
-    against planner `mse_ratio` 0.086, 3.16 and 3.20 — which is the n=3
+    against planner `mse_ratio` 0.086, 3.16 and 3.20, which is the n=3
     comparison that did not survive n=8. Across the 88 clips of H14's own
-    training set the median fidelity is **0.35**, so clip `00150010`, on which
-    the H14 headline was measured, is the model's **best case** and not a
+    training set the median fidelity is 0.35, so clip `00150010`, on which
+    the H14 headline was measured, is the model's best case and not a
     typical one.
 
-    Needs no planner, no ground truth and no model — only the export's own
+    Needs no planner, no ground truth and no model: only the export's own
     latents. That makes it cheap, which is not the same as making it
     predictive.
 
-    `steps_per_frame` is the **mean of the per-k ratios**, not the ratio at any
+    `steps_per_frame` is the mean of the per-k ratios, not the ratio at any
     single k. On H14's P10 arm that gives 0.94 where the ratio at k=7 alone is
-    0.86; both describe the same measurement and the earlier report log quotes
+    0.86. Both describe the same measurement, and the earlier report log quotes
     the latter. `per_k` is the unambiguous form and is what to quote.
 
     Returns `steps_per_frame` (None for a dead latent, which has no distance to
@@ -139,7 +137,7 @@ def temporal_fidelity(latents, ks=(2, 4, 7, 10), samples=12, max_states=4000):
 
     # A code with one distinct state has no distance to measure. That is a
     # DEAD latent, not a maximally compressed one, and the two must not read
-    # alike: compression is a property of a working code (SPEC V29).
+    # alike: compression is a property of a working code.
     n_distinct = len({row.tobytes() for row in z})
     if n_distinct < 2:
         return {"steps_per_frame": None, "per_k": {},
@@ -164,7 +162,7 @@ def temporal_fidelity(latents, ks=(2, 4, 7, 10), samples=12, max_states=4000):
 
     return {
         # None, not 0.0: a dead latent has no path at all, which is undefined
-        # rather than "zero steps" (SPEC V29).
+        # rather than "zero steps".
         "steps_per_frame": float(np.mean(ratios)) if ratios else None,
         "per_k": per_k,
         "n_states": int(len(z)),

@@ -3,7 +3,7 @@
 `UPSTREAM_LATPLAN` was the literal `/home/panoslat/Dev/Thesis/FOSAE/latplan`
 with no override, so every ama3 run on Sherlock failed on a path that exists
 only on this workstation. `install_roswell.sh`, in the same directory, already
-read `${UPSTREAM_LATPLAN:-...}` -- so two files that must agree about one
+read `${UPSTREAM_LATPLAN:-...}`, so two files that must agree about one
 directory disagreed about whether it could be configured at all.
 """
 

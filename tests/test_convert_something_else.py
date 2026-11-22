@@ -1,6 +1,6 @@
 """Something-Else into the VidVRD format the training builder reads.
 
-Plan `notes/plans/2026-10-03-train-the-rungs.md` (archived, see workbench/ARCHIVE.md) step 1.2a. The builder
+The builder
 `model/loaders/vidvrd.py` reads one JSON per clip: `video_id`,
 `width`, `height`, `subject/objects` of `{tid, category}` and `trajectories`,
 one list per frame of `{tid, bbox{xmin, ymin, xmax, ymax}}`, with frame `fid`
@@ -10,7 +10,7 @@ Something-Else gives, per video, a list of annotated frames named
 `<video>/<NNNN>.jpg` counted from 1, each with labels carrying `box2d`, a
 free-text `category` and a `standard_category` that is a per-video track id:
 `0000`, `0001`, `hand`. Read from the head of
-`bounding_box_smthsmth_part2.json` on 2026-10-03. That file's first video
+`bounding_box_smthsmth_part2.json`. That file's first video
 starts at `0009.jpg`, so an annotation can cover part of a video only.
 """
 
@@ -92,7 +92,7 @@ class Eligible(unittest.TestCase):
                          "a track id repeats inside one frame")
 
     def test_a_frame_listed_twice_makes_a_clip_ineligible(self):
-        # Found 2026-10-03: clips 100029, 48867 and 134969 list 114 frames
+        # Clips 100029, 48867 and 134969 list 114 frames
         # twice with different boxes, and the builder kept the first copy.
         labels = [_label("a", "0000", 0, 0, 5, 5), _label("hand", "hand", 0, 0, 5, 5)]
         frames = [_frame("1", n, labels) for n in range(1, 40)]
@@ -133,11 +133,11 @@ class Choose(unittest.TestCase):
 class RelationInstances(unittest.TestCase):
     """The PDDL domain's own statement about a clip, in the VidVRD field.
 
-    Plan notes/plans/2026-10-10-relations-and-boxes.md (archived, see workbench/ARCHIVE.md) A2. Something-Else
+    Something-Else
     ships no per-frame relation. The clip's SSv2 template names a PDDL
     action, that action's precondition and effect state which binary
     predicates it changes, and those hold at the ends of the clip and
-    nowhere in between. Measured 2026-10-11 over the 234 clips that train:
+    nowhere in between. Over the 234 clips that train:
     every clip's template maps to a flipping action, 151 argument pairs
     join two objects and 139 join an object to the hand, and the
     placeholders bind to the tracks by position in 227 of 234 clips.
@@ -146,8 +146,7 @@ class RelationInstances(unittest.TestCase):
     # `nextto` holds in the precondition and the action never changes it.
     # The field lists what is TRUE, not only what changes, so it belongs in
     # the output. The first version of this code wrote only the flipped
-    # predicates and left 98 of the 234 training clips with nothing,
-    # measured 2026-10-11.
+    # predicates and left 98 of the 234 training clips with nothing.
     DOMAIN = {"put-on": ("(and (not (on ?a ?b)) (in ?a hand)"
                          " (nextto ?a ?b))",
                          "(and (on ?a ?b) (not (in ?a hand)))")}
@@ -225,7 +224,7 @@ class RelationInstances(unittest.TestCase):
     def test_one_assertion_survives_a_negation_of_the_same_predicate(self):
         """`bury` asserts `(in ?a hand)` and negates `(in ?b hand)` and
         `(in ?a ?b)` in the same precondition. Judging the predicate by name
-        alone threw the true one away. Found by an adversary 2026-10-11."""
+        alone threw the true one away."""
         dom = {"bury": ("(and (in ?a hand) (not (in ?b hand))"
                         " (not (in ?a ?b)))", "(and (in ?a ?b))")}
         doc = self._doc([self._full([0, 1, 2])] * 2)
@@ -255,11 +254,9 @@ class RelationInstances(unittest.TestCase):
 class ChooseOnly(unittest.TestCase):
     """An explicit list of clips, so a conversion can be repeated.
 
-    The clips of `se-f6.txt` were chosen by `choose` under the code of
-    2026-10-03. A check added that day, which refuses a clip listing one
-    frame twice, changed the usable pool from 37,000 to 36,759, and the
-    seeded sample of a changed pool shares NOT ONE clip with the old one:
-    measured 2026-10-11 on job 47390003. A seed does not make a conversion
+    A check that refuses a clip listing one frame twice changes the usable
+    pool, and the seeded sample of a changed pool can share no clip with the
+    old one. A seed does not make a conversion
     repeatable when the pool moves, so the list does.
     """
 

@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """KIT Bimanual into the VidVRD format the FOSAE training builder reads.
 
-WHY. The author locked KIT Bimanual as medium-1 on 2026-10-03. No training
+KIT Bimanual is the medium-1 rung. No training
 builder reads it: `model/loaders/vidvrd.py` reads VidVRD's format,
-through `--annotations-dir` and `--frames-dir`. Plan
-`notes/plans/2026-10-03-train-the-rungs.md`, steps 2.1 to 2.3
-(archived, see workbench/ARCHIVE.md).
+through `--annotations-dir` and `--frames-dir`.
 
-THE SOURCE, read on 2026-10-03. Per take, `2d_objects/frame_N.json` holds a
+The source: per take, `2d_objects/frame_N.json` holds a
 list of detections, each `bounding_box {x, y, w, h}` normalised to the image
 and `candidates`, the first with `class_name` and `certainty`. The RGB frame
 is `rgb/chunk_K/frame_N.png`, 640 by 480, one per JSON: 11,267 of each for
@@ -15,7 +13,7 @@ take 0 of the nine tasks of subjects 1, 2 and 6. There is no track id.
 `x, y` is the box CENTRE: on 6,252 boxes of three takes, a corner reading puts
 959 boxes past the frame edge and a centre reading puts none there.
 
-THE RULES THIS FILE ADDS, each a choice of this project:
+The rules that this file adds, each a choice of this project:
   identity   the class name is the track, numbered per clip in name order.
              A class seen twice in one frame keeps its most certain box, and
              the others are counted, because the detector's duplicates
@@ -103,7 +101,7 @@ def main(argv=None):
     ap.add_argument("--ids-out", required=True)
     ap.add_argument("--force-ids-out", action="store_true",
                     help="overwrite an existing ids list. Two tracked\n"
-                         "lists were lost without this, OPEN-ISSUES I28")
+                         "lists were lost without this.")
     ap.add_argument("--size", type=int, default=150)
     args = ap.parse_args(argv)
 

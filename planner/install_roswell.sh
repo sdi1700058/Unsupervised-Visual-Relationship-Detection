@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# planner/install_roswell.sh — SPEC §T H2b.
+# planner/install_roswell.sh: build Roswell and the upstream Latplan lisp binaries.
 #
 # Installs Roswell (Common Lisp version manager) + SBCL for Route A
 # (upstream AMA3 pipeline). Prerequisites for `ros lisp/ama3-*.ros` calls.
@@ -12,8 +12,8 @@
 #   bash planner/install_roswell.sh              # default install
 #   FORCE=1 bash planner/install_roswell.sh      # rebuild even if present
 #
-# Gate: SPEC §P H2b — after run, expect `~/.roswell/bin/ros --version` to
-# print a version string.
+# Check: after the run, `~/.roswell/bin/ros --version` prints a
+# version string.
 
 set -euo pipefail
 
@@ -25,7 +25,7 @@ ROSWELL_BIN="${ROSWELL_HOME}/bin/ros"
 
 log() { echo "[install_roswell] $*" >&2; }
 
-# --- 0. Short-circuit if already installed ---
+# 0. Short-circuit if already installed
 if [[ -x "${ROSWELL_BIN}" && "${FORCE}" != "1" ]]; then
     log "Roswell already installed at ${ROSWELL_BIN}"
     "${ROSWELL_BIN}" --version || true
@@ -36,7 +36,7 @@ fi
 
 mkdir -p "${ROSWELL_HOME}"
 
-# --- 1. SBCL check ---
+# 1. SBCL check
 SBCL_BIN=""
 if command -v sbcl >/dev/null 2>&1; then
     SBCL_BIN="$(command -v sbcl)"
@@ -55,7 +55,7 @@ elif command -v ml >/dev/null 2>&1; then
     fi
 fi
 
-# --- 2. Install dependencies for building Roswell (Debian/Ubuntu heuristic) ---
+# 2. Install dependencies for building Roswell (Debian/Ubuntu heuristic)
 if [[ "${SKIP_DEPS:-0}" != "1" ]] && command -v apt-get >/dev/null 2>&1; then
     log "checking build deps (autoconf, automake, libcurl, git)"
     for pkg in autoconf automake libcurl4-openssl-dev git; do
@@ -67,14 +67,14 @@ if [[ "${SKIP_DEPS:-0}" != "1" ]] && command -v apt-get >/dev/null 2>&1; then
     done
 fi
 
-# --- 3. Fetch Roswell source ---
+# 3. Fetch Roswell source
 ROSWELL_SRC="${ROSWELL_HOME}/src"
 if [[ ! -d "${ROSWELL_SRC}/.git" ]]; then
     log "cloning Roswell into ${ROSWELL_SRC}"
     git clone --depth 1 https://github.com/roswell/roswell.git "${ROSWELL_SRC}"
 fi
 
-# --- 4. Build + install Roswell ---
+# 4. Build + install Roswell
 cd "${ROSWELL_SRC}"
 log "bootstrap + configure --prefix=${ROSWELL_HOME}"
 sh bootstrap
@@ -83,7 +83,7 @@ log "make + make install"
 make -j"$(nproc 2>/dev/null || echo 2)"
 make install
 
-# --- 5. Install SBCL through Roswell if system SBCL was absent ---
+# 5. Install SBCL through Roswell if system SBCL was absent
 export PATH="${ROSWELL_HOME}/bin:${PATH}"
 if [[ -z "${SBCL_BIN}" ]]; then
     log "installing sbcl-bin via ros install"
@@ -91,14 +91,14 @@ if [[ -z "${SBCL_BIN}" ]]; then
 fi
 ros use sbcl-bin || true
 
-# --- 6. Smoke ---
+# 6. Smoke
 log "smoke: ros --version"
 "${ROSWELL_BIN}" --version
 
 log "smoke: SBCL banner"
 "${ROSWELL_BIN}" run --eval '(format t "SBCL ~a~%" (lisp-implementation-version))' --eval '(sb-ext:exit)' 2>&1 | tail -3
 
-# --- 7. Install upstream latplan Roswell packages (per upstream/install.sh:67) ---
+# 7. Install upstream latplan Roswell packages (per upstream/install.sh:67)
 # Required by Route A: arrival (PDDL trace validator), numcl (numeric CL),
 # eazy-gnuplot, magicffi, dataloader.
 if [[ "${SKIP_ROS_PKGS:-0}" != "1" ]]; then
@@ -106,7 +106,7 @@ if [[ "${SKIP_ROS_PKGS:-0}" != "1" ]]; then
     "${ROSWELL_BIN}" dynamic-space-size=8000 install numcl arrival eazy-gnuplot magicffi dataloader
 fi
 
-# --- 8. Build upstream latplan lisp/*.bin from *.ros ---
+# 8. Build upstream latplan lisp/*.bin from *.ros
 UPSTREAM_LATPLAN="${UPSTREAM_LATPLAN:-${PROJECT_DIR}/../latplan}"
 if [[ -d "${UPSTREAM_LATPLAN}/lisp" && "${SKIP_LISP_BUILD:-0}" != "1" ]]; then
     log "building upstream lisp/*.bin via ${UPSTREAM_LATPLAN}/lisp/Makefile"

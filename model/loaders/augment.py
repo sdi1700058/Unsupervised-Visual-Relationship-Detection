@@ -9,7 +9,7 @@ FOSAE learns a transition model from consecutive frames. If each object's
 position is re-randomised independently per frame, consecutive frames stop
 being causally related: the autoencoder gets more data to reconstruct, and
 the transition model gets noise. So every transform here is applied
-identically to every frame of a clip — the trajectory is moved, mirrored or
+identically to every frame of a clip: the trajectory is moved, mirrored or
 rescaled as a whole, and the motion inside it survives.
 
 `per_frame_jitter` is the exception, and it is deliberately available: it is
@@ -98,7 +98,7 @@ def per_frame_jitter(images, boxes, width, height, rng, magnitude=0.1):
     This is the control arm. It breaks temporal coherence by construction,
     so a model trained on it should reconstruct as well as any other and
     plan considerably worse. If it does not, the transition model was not
-    using temporal structure in the first place — which is itself the
+    using temporal structure in the first place, which is itself the
     finding.
     """
     out_boxes = boxes.astype(np.float32).copy()
@@ -123,9 +123,9 @@ def augment_dataset(images, bboxes, names, frame_ids, methods,
 
     Parameters
     ----------
-    methods : list[str] — any of 'hflip', 'translate', 'rescale',
+    methods : list[str], any of 'hflip', 'translate', 'rescale',
         'reverse', 'jitter'.
-    copies  : int — how many randomised copies per method that takes a
+    copies  : int, how many randomised copies per method that takes a
         random parameter ('translate', 'rescale', 'jitter'). Deterministic
         methods ('hflip', 'reverse') always produce exactly one.
 

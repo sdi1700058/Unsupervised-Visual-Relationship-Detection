@@ -2,7 +2,7 @@
 # The last step of the pipeline: judge the plans valid and optimal, and
 # write the tables of every dataset. Run it after plan_runs.sbatch.
 #
-#   sbatch --export=ALL,OUT=workbench/eval/pipeline/2026-11-01 runs/eval/finish.sbatch
+#   sbatch --export=ALL,OUT=workbench/eval/pipeline/<date> runs/eval/finish.sbatch
 #
 # Optional: PLANS, the plans folder of each dataset (default plans), and
 # TABLES=0, which skips the triplet and ivt tables.

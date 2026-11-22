@@ -411,7 +411,7 @@ Poor python coders cannot enjoy the cleanness of CLOS :before, :after, :around m
             train_data_to_cache = [[ train_subdata_to[indices] for train_subdata_to in train_data_to ] for indices in indices_cache ]
             # KEEP_BEST=1 keeps the weights of the lowest val BCE and restores
             # them before the save, because the runs at patch 48 overfit after
-            # epoch 1,000 of 5,000 (2026-10-06). See model/train/best.py.
+            # epoch 1,000 of 5,000. See model/train/best.py.
             from model.train.best import BestKeeper, split_by_counts
             keeper = None
             if os.environ.get("KEEP_BEST") == "1":
@@ -424,9 +424,9 @@ Poor python coders cannot enjoy the cleanness of CLOS :before, :after, :around m
                 counts = [len(net.get_weights()) for net in self.nets]
             for epoch in range(epoch):
                 clist.on_epoch_begin(epoch,logs)
-                # Capture train_on_batch return values directly — this avoids the
+                # Capture train_on_batch return values directly: this avoids the
                 # redundant generate_logs(train_data) full-dataset evaluate() call
-                # that previously re-ran the same forward pass every epoch.
+                # that would run the same forward pass again every epoch.
                 _batch_logs  = {}
                 _batch_losses = []
                 for train_subdata_cache,train_subdata_to_cache in zip(train_data_cache,train_data_to_cache):
@@ -2865,7 +2865,7 @@ class UBDiscriminator(Discriminator):
         return self.net.predict(data,**kwargs)
 
 
-# Helpers that lived in model/util/__init__.py until 2026-10-28.
+# Small helpers that this file uses.
 def curry(fn,*args1,**kwargs1):
     return lambda *args,**kwargs: fn(*args1,*args,**{**kwargs1,**kwargs})
 

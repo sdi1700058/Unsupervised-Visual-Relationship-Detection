@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""M7 -- mean average precision on relation triplets, by the field's own rule.
+"""M7: mean average precision on relation triplets, by the field's own rule.
 
-**The gap this closes.** `RELATED_WORK.md` section B holds the published
+The published
 ImageNet-VidVRD ladder: mAP 8.58 in 2017, 9.52, 16.26, 18.38, 19.77, and 31.33
-in 2024, with 43.15 under VrdONE's oracle-trajectory condition. `EVAL.md` §5.3
-records that this project has never computed that quantity. M1
+in 2024, with 43.15 under VrdONE's oracle-trajectory condition. This module
+computes that quantity. M1
 (`predicate_probe.py`) computes a *different* one: average precision per
 predicate over per-frame rows, macro-averaged over predicates. The field
-averages average precision over **videos**, on **temporally localised triplet
-instances** matched by trajectory overlap. The two numbers are not
+averages average precision over videos, on temporally localised triplet
+instances matched by trajectory overlap. The two numbers are not
 interchangeable, and quoting one beside the ladder would be a false
 comparison. This module computes the ladder's own number.
 
@@ -16,7 +16,7 @@ Which variant, and where it came from
 -------------------------------------
 
 This is a port of the dataset author's own toolkit, not a reconstruction from
-the paper text. Read on 2026-09-05 from:
+the paper text. Source:
 
 - https://github.com/xdshang/VidVRD-helper/blob/master/evaluation/visual_relation_detection.py
 - https://github.com/xdshang/VidVRD-helper/blob/master/evaluation/common.py
@@ -30,19 +30,19 @@ annotation schema, so one implementation serves both.
 
 The protocol, exactly:
 
-**Relation detection.** Predictions for a video are ranked by score. A
+Relation detection. Predictions for a video are ranked by score. A
 prediction matches a ground-truth instance when the two triplets are equal as
 strings AND ``min(subject vIoU, object vIoU) >= 0.5``. Matching is greedy from
 the highest score down, and each ground-truth instance is consumed at most
 once, so flooding the output with copies cannot raise the score. Average
-precision uses the all-point VOC rule with the precision envelope. **The mean
-is taken over videos**, and a video with no ground-truth relation is dropped
+precision uses the all-point VOC rule with the precision envelope. The mean
+is taken over videos, and a video with no ground-truth relation is dropped
 rather than scored zero.
 
-**Relation tagging.** Precision@1, @5 and @10 over the distinct predicted
+Relation tagging. Precision@1, @5 and @10 over the distinct predicted
 triplets, in score order, with localisation ignored.
 
-**Recall@50 and Recall@100** pool the top-K hits of every video into one
+Recall@50 and Recall@100 pool the top-K hits of every video into one
 ranked list and divide by the dataset-wide count of ground-truth instances.
 They are NOT averaged per video, which is why they sit beside mAP rather than
 inside it.
@@ -59,7 +59,7 @@ source raises an exception:
 - an empty prediction list gives recall 0 rather than an ``IndexError``;
 - a ground-truth instance whose subject or object has no box on some frame of
   its interval is dropped rather than crashing the run. Measured on the whole
-  VidVRD test split and on 60 VidOR validation videos: **zero** instances are
+  VidVRD test split and on 60 VidOR validation videos: zero instances are
   dropped, so this changes no number reported here.
 
 The vectorised `viou` is checked against a literal transcription of the
@@ -68,15 +68,15 @@ reference loop on 300 random trajectory pairs.
 What is scored, and what is not
 -------------------------------
 
-mAP scores *predicted* relations. **No export on disk carries model-predicted
-relations for either dataset**, so this module supplies three predictors that
-need no model and no GPU, and every one of them is given **ground-truth
-tubelets**. That places all of them in VrdONE's oracle-trajectory regime
-(`EVAL.md` §5.4), so the row to compare against is 43.15, never 31.33.
+mAP scores *predicted* relations. No export on disk carries model-predicted
+relations for either dataset, so this module supplies three predictors that
+need no model and no GPU, and every one of them is given ground-truth
+tubelets. That places all of them in VrdONE's oracle-trajectory regime,
+so the row to compare against is 43.15, never 31.33.
 
-==============  ==============================================================
-`perfect`       the ground truth returned as its own prediction. **Must give
-                mAP exactly 1.000.** It is the only check that says the
+
+`perfect`       the ground truth returned as its own prediction. Must give
+                mAP exactly 1.000. It is the only check that says the
                 harness is not lying, and every other number is void without
                 it.
 `frequency`     the most frequent triplets of the training split, applied to
@@ -84,9 +84,9 @@ tubelets**. That places all of them in VrdONE's oracle-trajectory regime
                 floor: what a model that sees nothing still scores.
 `probe`         the M1 ridge probe read off the oracle latent, cut into
                 30-frame segments and greedily associated. That segment-then-
-                associate design is VidVRD's own (`RELATED_WORK.md` B1),
+                associate design is VidVRD's own,
                 minus the detector, because the tubelets are given.
-==============  ==============================================================
+
 
 `probe` fits the same linear map M1 fits, on the same dataset split, so the two
 metrics describe one model. `RidgeAccumulator` builds the normal equations one
@@ -104,7 +104,7 @@ numpy and the standard library only, so it runs on the cluster's Python 3.6.
 Reading the result
 ------------------
 
-======================  =======================================================
+
 `perfect` below 1.000   the harness is broken. Report nothing else.
 `frequency` at 0.000    the predictions never localise. That is a bug in the
                         association step, not a floor.
@@ -113,9 +113,9 @@ probe at or below       the latent adds nothing this metric can see. It agrees
                         about a purely positional code, not about the harness.
 probe above             the latent carries relation information the field's
 `frequency`             own metric can see, in the oracle-trajectory regime.
-======================  =======================================================
 
-First result, 2026-09-05, on the 0 to 100 scale the published tables use
+
+Result on the 0 to 100 scale that the published tables use
 (`runs/experiments/M7_map_triplets/README.md` holds the full table)::
 
     condition          videos     mAP
@@ -126,11 +126,11 @@ First result, 2026-09-05, on the 0 to 100 scale the published tables use
     vidor-frequency       200   16.94
     vidor-probe             7    3.92
 
-**Read the floor before the probe.** A predictor that sees nothing scores
+Read the floor before the probe. A predictor that sees nothing scores
 30.33 on VidVRD, where the published ladder runs from 8.58 to 31.33. Handing
 a system ground-truth tubelets removes most of the localisation problem on
 these datasets, because most tracks and most relations last the whole clip.
-**No row above belongs on the published ladder**, because every row there
+No row above belongs on the published ladder, because every row there
 detects its own tubelets. Quote the GAP between conditions, never one value.
 
 The probe sits far below the floor on both datasets, which agrees with M1's
@@ -156,8 +156,8 @@ from metrics.predicate_probe import (          # noqa: E402
     _pair_onehot, relation_labels)
 
 # The rows the thesis is measured against, so a figure never shows a bar
-# without the ladder beside it. Source: RELATED_WORK.md section B, itself
-# read out of the papers.
+# without the ladder beside it. Source: the published paper of each
+# method.
 PUBLISHED = (
     ("VidVRD 2017", 8.58),
     ("VrdONE 2024", 31.33),
@@ -165,7 +165,7 @@ PUBLISHED = (
 )
 
 
-# --------------------------------------------------------------- geometry
+# geometry
 
 def bbox_iou(box_a, box_b):
     """Intersection over union of two boxes, inclusive-pixel convention.
@@ -245,7 +245,7 @@ def voc_ap(rec, prec):
     return float(((mrec[i + 1] - mrec[i]) * mpre[i + 1]).sum())
 
 
-# ------------------------------------------------------ ground truth load
+# ground truth load
 
 def _boxes_per_frame(doc):
     """Frame index -> {tid: (xmin, ymin, xmax, ymax)}."""
@@ -264,7 +264,7 @@ def relation_instances(doc):
 
     This is `Dataset.get_relation_insts` from the reference toolkit: one
     instance per entry of `relation_instances`, the triplet given as
-    **category names** rather than track ids, the duration half open, and the
+    category names rather than track ids, the duration half open, and the
     two trajectories sliced out of the per-frame boxes.
 
     An instance is dropped where a box is missing on some frame of its
@@ -300,7 +300,7 @@ def relation_instances(doc):
 def tubelets(doc):
     """One tubelet per track: its category, its span and its boxes.
 
-    The span is the **longest run of consecutive frames** the track is
+    The span is the longest run of consecutive frames the track is
     annotated on. A track that vanishes and returns would otherwise get a
     trajectory shorter than the duration it claims, and `viou` would compare
     the wrong frames.
@@ -337,7 +337,7 @@ def tubelets(doc):
     return out
 
 
-# ------------------------------------------------------ the scoring rules
+# the scoring rules
 
 def eval_detection_scores(gt_relations, pred_relations, viou_threshold=0.5):
     """Precision, recall and the hit score of every prediction, in rank order.
@@ -476,7 +476,7 @@ def evaluate(groundtruth, prediction, viou_threshold=0.5,
     return evaluate_stream(items, viou_threshold, det_nreturns, tag_nreturns)
 
 
-# ----------------------------------------------------------- the predictors
+# the predictors
 
 def perfect_predictions(gt_relations):
     """The ground truth returned as its own prediction, every score 1.0."""
@@ -563,7 +563,7 @@ def frequency_predictions(doc, prior, top_k=10, max_per_video=200):
 def associate_segments(kept, n_frames, segment):
     """Merge runs of adjacent segments carrying the same triplet.
 
-    This is VidVRD's own relational association (`RELATED_WORK.md` B1) with
+    This is VidVRD's own relational association with
     the detector removed: predict on short segments, then stitch neighbours
     that agree. Without it every prediction lasts one segment and a relation
     spanning ten of them can never be localised well enough to match.
@@ -640,7 +640,7 @@ class RidgeAccumulator(object):
         return self._with_intercept(x).dot(weights)
 
 
-# ------------------------------------------------------ the probe condition
+# the probe condition
 
 def distinct_latents(latents):
     """How many different codes an export actually holds.
@@ -847,7 +847,7 @@ def _segment_and_associate(doc, lab, frames, pairs, scores, vocabulary,
     return out[:max_per_video]
 
 
-# --------------------------------------------------------------- figures
+# figures
 
 def _esc(text):
     """Escape for SVG text. A raw angle bracket is invalid XML."""
@@ -955,7 +955,7 @@ def comparison_svg(rows, path, width=820):
         f.write("".join(out))
 
 
-# ------------------------------------------------------------ the command
+# the command
 
 def _expand(patterns, limit=0):
     paths = []

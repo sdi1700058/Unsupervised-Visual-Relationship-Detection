@@ -14,16 +14,15 @@ exercising the encode, decode and scoring path with no lisp toolchain.
 import time
 from collections import deque
 
-# Why a search reports what it reports. The distinction is load-bearing: three
-# of these are claims about the REPRESENTATION and two are claims about our own
-# compute, and before 2026-08-30 they were all returned as the same bare
-# `False`. `make_report.py` renders that as "the action schema does not connect
-# the two frames at all", so a clock running out was being printed as a
-# negative result about the thesis.
+# Why a search reports what it reports. The distinction matters: three
+# of these are claims about the representation and two are claims about our own
+# compute. With one bare `False` for all of them, `make_report.py` prints a
+# clock that ran out as "the action schema does not connect the two frames
+# at all", a negative result about the thesis.
 #
 #   solved              a plan was found
-#   exhausted           the frontier emptied; no plan exists within the bound
-#   endpoints_identical the two frames encode the same latent; the empty plan
+#   exhausted           the frontier emptied, so no plan exists within the bound
+#   endpoints_identical the two frames encode the same latent. The empty plan
 #                       is valid but this is not a planned window
 #   timeout             the wall-clock budget expired
 #   node_cap            the node ceiling was hit
@@ -39,8 +38,7 @@ def _outcome(stats, value):
 def mine_deltas(pre, suc):
     """Collect the distinct XOR deltas seen in the training transitions.
 
-    Sorted lexicographically so the search order stays fixed across runs
-    (SPEC V15).
+    Sorted lexicographically so the search order stays fixed across runs.
     """
     import numpy as np
 
@@ -78,8 +76,7 @@ def search(z_init, z_goal, deltas, time_budget_s=60.0, exact_length=None,
     latent moves once per frame. A trained encoder does not oblige: it maps
     runs of consecutive frames to one code, so a k-frame window holds fewer
     than k-1 real transitions and no k-1-step plan exists except by padding,
-    which the search cannot afford to find. Measured on the first two trained
-    exports, four of seven steps in a window changed nothing at all.
+    which the search cannot afford to find.
 
     Fixed-depth search cannot key `visited` on the state alone, because a
     state reachable at depth 2 may also be needed at depth 3 on the way to a
@@ -103,10 +100,9 @@ def search(z_init, z_goal, deltas, time_budget_s=60.0, exact_length=None,
             raise ValueError(f"max_length must be >= 0; got {max_length}")
         if start == goal:
             # The empty plan IS the shortest plan within k-1 actions, so this
-            # is correct -- but it must not be counted as a solved window.
-            # 108 of 385 recorded rows were `reachability=True` with
-            # `plan_length=0`, and one run reported "6 of 12 solved" where the
-            # true count of planned windows was zero.
+            # is correct, but it must not be counted as a solved window.
+            # Counted as solved, it makes a run report solved windows where the
+            # true count of planned windows is zero.
             _outcome(stats, "endpoints_identical")
             return True, np.stack([z_init]), 0.0
         if max_length == 0:
