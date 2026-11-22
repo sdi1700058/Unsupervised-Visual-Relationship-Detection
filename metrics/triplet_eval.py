@@ -77,7 +77,7 @@ PUBLISHED = (("VidVRD 2017", 8.58), ("VrdONE 2024", 31.33),
              ("VrdONE oracle", 43.15))
 
 
-# ------------------------------------------------------------ the evaluator
+# the evaluator
 
 def install_tqdm_stub():
     """Put a do-nothing `tqdm` into `sys.modules` when the package is absent.
@@ -162,7 +162,7 @@ def clip_aps(evaluate, groundtruth, prediction, **kwargs):
         for vid, gt in sorted(groundtruth.items()) if gt)
 
 
-# ---------------------------------- truth, perfect and frequency predictors
+# truth, perfect and frequency predictors
 
 def _boxes_per_frame(doc):
     """Frame index -> {tid: (xmin, ymin, xmax, ymax)}."""
@@ -309,7 +309,7 @@ def frequency_predictions(doc, prior, top_k=10, max_per_video=200):
     return out[:max_per_video]
 
 
-# ------------------------------------------------- split, export and slots
+# split, export and slots
 
 def read_split(path):
     """`{"train", "val", "test"}` clip lists of one training run. The train
@@ -415,11 +415,11 @@ def slot_box_mismatches(doc, clip, num_slots):
     return checked, off
 
 
-# ------------------------------------------------------------ the probe
+# the probe
 
 def relation_counts(latents, bindings, num_preds, num_slots):
     """`counts[r, a, b, p]`: the units of row r that bind slots (a, b) with
-    bit (u, p) on (thesis model A.4). A bit is on when it rounds to 1."""
+    bit (u, p) on. A bit is on when it rounds to 1."""
     bits = np.round(np.asarray(latents, dtype=np.float64))
     bits = bits.reshape(len(bits), -1, num_preds) > 0
     bindings = np.asarray(bindings)
@@ -508,7 +508,6 @@ def one_to_one(counts, labels):
 
 # `one_to_one` is the map of the routes m1_cv and m1_fit. The route
 # one_to_one uses `one_to_one_assignment`.
-many_to_one = one_to_one
 
 
 def one_to_one_scores(counts, names, agreement, n_names):
@@ -674,7 +673,7 @@ def probe_predictions(docs, export, split, vocabulary, route,
     return predictions, diagnostics
 
 
-# ------------------------------------------------------ files and the run
+# files and the run
 
 OFFICIAL_KEYS = ("mAP", "R@50", "R@100", "P@1", "P@5", "P@10")
 
@@ -885,7 +884,7 @@ def run_dataset(spec, out_dir, official, crosscheck=None):
     return metrics
 
 
-# ------------------------------------------------------- report tables
+# report tables
 
 def load_metrics(out_dir):
     """`{dataset: metrics}` of every metrics file in `out_dir`, ladder order."""
@@ -1002,7 +1001,7 @@ def markdown_tables(out_dir):
     return "\n".join(out)
 
 
-# ------------------------------------------------------------- figures
+# figures
 
 COLORS = {"perfect": "#52514e", "frequency": "#2a78d6", "ridge": "#eb6834",
           "m1_cv": "#1baf7a", "m1_fit": "#eda100", "one_to_one": "#e87ba4",

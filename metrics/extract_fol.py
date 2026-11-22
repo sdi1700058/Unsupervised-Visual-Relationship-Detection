@@ -19,7 +19,7 @@ Examples:
   python metrics/extract_fol.py out/labeled_objects/_smoke --domain labeled_objects
 """
 
-from model import config
+from model import config  # noqa: F401, sets up the Keras session on import
 import numpy as np
 import model
 import model.model
@@ -32,8 +32,8 @@ from metrics.fol import (
 )
 import os, sys, argparse, json
 
-# --- Canonical directories ---
-from model.paths import DATA_DIR, find_dataset as _find_dataset
+# Canonical directories
+from model.paths import find_dataset as _find_dataset
 
 
 def load_puzzle_data(type='mnist', width=3, height=3, num_examples=None):
@@ -152,7 +152,7 @@ def load_vidvrd_data(model_dir, annotations_dir=None, frames_dir=None,
 
     Reads object_names.json saved during training (uses 'frame_ids' key).
     Auto-fills `category` and `fps` from `loaded_videos.json` manifest when
-    not specified — required so post-train hooks find the matching
+    not specified: required so post-train hooks find the matching
     `frames_<fps>fps/` directory.
     """
     from model.loaders.vidvrd import build_dataset, PICSIZE
@@ -188,7 +188,7 @@ def load_vidvrd_data(model_dir, annotations_dir=None, frames_dir=None,
         fps = 3   # legacy default
 
     # Prefer the overfit npz the model actually trained on. The shape of the
-    # encoder's `visualization_input` is fixed by num_objs at train time — if
+    # encoder's `visualization_input` is fixed by num_objs at train time: if
     # we load the full per-category cache (10 objs) into a model trained with
     # num_objs=3, the predict_loop raises a shape ValueError.
     images = bboxes = per_state_names = frame_ids = None
@@ -277,7 +277,7 @@ def main():
     setattr(keras.optimizers, "radam", RAdam)
     setattr(keras.optimizers, "adabound", AdaBound)
 
-    # --- Load model ---
+    # Load model
     print(f"Loading model from {args.model_dir}...")
     ae = model.model.load(args.model_dir)
     ae.load()
@@ -286,7 +286,7 @@ def main():
     A = ae.parameters['A']
     print(f"Model loaded: U={U}, A={A}, P={P} -> {U*P} total latent bits")
 
-    # --- Load data ---
+    # Load data
     print(f"Loading {args.domain} data...")
     image_ids = None
     if args.domain == "puzzle":
@@ -316,7 +316,7 @@ def main():
 
     print(f"Data shape: {data.shape}")
 
-    # --- Extract FOL ---
+    # Extract FOL
     print("Extracting FOL predicates...")
     results = extract_fol_from_model(
         ae, data,
@@ -324,7 +324,7 @@ def main():
         confidence_threshold=args.confidence,
     )
 
-    # --- Print sample ---
+    # Print sample
     print("\n" + "="*60)
     print("SAMPLE FOL REPRESENTATIONS")
     print("="*60)
@@ -332,7 +332,7 @@ def main():
         print()
         print(format_fol_state(result, show_negated=args.show_negated))
 
-    # --- Analyze predicate usage ---
+    # Analyze predicate usage
     summary = analyze_predicate_usage(results, U, P)
     print("\n" + "="*60)
     print("PREDICATE USAGE ANALYSIS")
@@ -347,7 +347,7 @@ def main():
             print(f"  Unit {v['unit']}, Pred {v['predicate']}: "
                   f"{v['activation_rate']*100:.1f}% active")
 
-    # --- Save outputs ---
+    # Save outputs
     output_dir = args.output or os.path.join(args.model_dir, "fol_output")
     os.makedirs(output_dir, exist_ok=True)
 

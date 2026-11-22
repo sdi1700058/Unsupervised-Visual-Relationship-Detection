@@ -14,12 +14,12 @@ and blocks_renderer can be reused verbatim:
     | x1_onehot (X bins)  | y1_onehot (Y bins)
     | x2_onehot (X bins)  | y2_onehot (Y bins) ]
 
-  Canvas:  CANVAS_H x CANVAS_W px, 5-px grid  →  Y = CANVAS_H//5, X = CANVAS_W//5
+  Canvas:  CANVAS_H x CANVAS_W px, 5-px grid  ->  Y = CANVAS_H//5, X = CANVAS_W//5
   FEATURE_DIM = PATCH_SIZE*PATCH_SIZE*3 + 2*X + 2*Y  =  3072 + 200  =  3272
 
-Source frames are **letterboxed** onto that canvas: one scale factor for both
-axes, centred, leftover left empty. Scaling the axes independently -- what this
-did until 2026-09-07 -- made an object's canvas shape a function of the source
+Source frames are letterboxed onto that canvas: one scale factor for both
+axes, centred, leftover left empty. Scaling the axes independently would make an
+object's canvas shape a function of the source
 video's aspect ratio, and the bbox block is the network's only position signal.
 See `_scale_bbox_to_canvas` for the measurement and the rejected alternatives.
 
@@ -33,7 +33,7 @@ import json
 import numpy as np
 from PIL import Image
 
-# --- Tunable constants ---
+# Tunable constants
 PATCH_SIZE  = 32          # object crop resized to PATCH_SIZE x PATCH_SIZE x 3
 MAX_OBJECTS = 10          # maximum objects per state (pad with zeros if fewer)
 
@@ -49,13 +49,13 @@ MAX_OBJECTS = 10          # maximum objects per state (pad with zeros if fewer)
 #   * fixed for the whole corpus, because 2*(W//5) + 2*(H//5) = 200 of the
 #     3272 feature dimensions and the network shape cannot vary per clip.
 #
-# 3:2 is a compromise nothing in VidVRD asked for -- 72% of its clips are 16:9
-# -- and the letterbox therefore leaves 34 of 40 y-bins usable on the common
+# 3:2 is a compromise nothing in VidVRD asked for, 72% of its clips are 16:9,
+# and the letterbox therefore leaves 34 of 40 y-bins usable on the common
 # case. 320x180 would be exactly 16:9, divide by 5, and give 64+36 bins for the
 # *same* 3272-dim feature vector. It was rejected here only because that last
 # coincidence makes it dangerous: an export written under one grid and read
 # under the other has the right shape and wrong contents, so nothing raises.
-# Changing it is a separate, deliberate migration, not a side effect of Q15.
+# Changing it is a separate, deliberate migration.
 CANVAS_H = 200
 CANVAS_W = 300
 PICSIZE  = [CANVAS_H, CANVAS_W, 3]   # same format as blocks .npz picsize field
@@ -68,7 +68,7 @@ _DEFAULT_IMAGES = os.path.join(
     "..", "..", "data", "gen", "raw_images")
 
 
-# --- Low-level helpers ---
+# Low-level helpers
 
 def _crop_object(pil_img: Image.Image, bbox, patch_size: int = PATCH_SIZE) -> np.ndarray:
     """Crop bbox from image and resize to (patch_size, patch_size, 3) uint8."""
@@ -86,7 +86,7 @@ def _crop_object(pil_img: Image.Image, bbox, patch_size: int = PATCH_SIZE) -> np
 def _letterbox_transform(img_w: int, img_h: int) -> tuple:
     """Return (scale, offset_x, offset_y) fitting img_w x img_h onto the canvas.
 
-    One scale factor for both axes -- that is the whole point -- chosen as the
+    One scale factor for both axes (that is the whole point) chosen as the
     larger one that still fits, with the leftover split evenly into bars.
     """
     if img_w <= 0 or img_h <= 0:
@@ -104,40 +104,39 @@ def _scale_bbox_to_canvas(bbox, img_w: int, img_h: int) -> tuple:
     the four one-hot runs that make up the bbox half of every feature vector.
     Nothing else tells the network where an object is.
 
-    Until 2026-09-07 the two axes were scaled independently onto the 3:2
-    canvas, which is an anisotropic map for any source that is not itself 3:2.
-    A census of `data/video/vidvrd/annotations` run on 2026-09-07 found 1000
+    Scaling the two axes independently onto the 3:2
+    canvas is an anisotropic map for any source that is not itself 3:2.
+    A census of `data/video/vidvrd/annotations` finds 1000
     clips at 45 distinct resolutions, aspect 0.564 (406x720) to 2.353
-    (1920x816). An object's canvas width:height therefore came out as its true
-    ratio times `1.5 / source_aspect`: measured against the old code, a square
-    object rendered 63x100 px in a 1920x816 clip and 150x56 px in a 406x720
-    one, so the same shape was presented to the network 4.2x differently
-    depending only on which camera shot it. Shape, overlap and containment --
-    exactly the relations this thesis asks FOSAE to find -- were all being
-    reported as functions of the source file.
+    (1920x816). Under that map, an object's canvas width:height is its true
+    ratio times `1.5 / source_aspect`. A square object renders 63x100 px in a
+    1920x816 clip and 150x56 px in a 406x720 one, so the network sees the same
+    shape 4.2x differently, depending only on the camera. Shape, overlap and
+    containment (the relations that this thesis asks FOSAE to find) then
+    depend on the source file.
 
     Letterbox (uniform scale, centred, bars left empty) is used because it is
     the only one of the candidates that is both shape-preserving and lossless:
 
-      * **stretch**, the old behaviour: fills the canvas, destroys shape. The
+      * stretch, the old behaviour: fills the canvas, destroys shape. The
         defect above.
-      * **crop / cover** (`max` instead of `min`): fills the canvas and keeps
+      * crop / cover (`max` instead of `min`): fills the canvas and keeps
         shape, but pushes content past the edge, where a clamped object decodes
         as "at the border" and a fully-excluded one as all-zero, which the
         metrics read as *absent*. Silent deletion is worse than empty bars.
-      * **per-clip canvas**: no distortion at all, but the one-hot grid is
+      * per-clip canvas: no distortion at all, but the one-hot grid is
         PICSIZE // 5, so the feature width would vary per clip and no single
         network could consume the corpus.
-      * **normalise to a unit square and pass the aspect as its own feature**:
+      * normalise to a unit square and pass the aspect as its own feature:
         defensible, but it changes the feature layout, hence every export and
         every trained model. Out of scope for a geometry fix.
 
-    The cost is stated rather than hidden, measured 2026-09-07 by mapping the
+    The cost, measured by mapping the
     full frame and reading off the bins it reaches: a 16:9 clip fills all 60
-    x-bins but only **34 of the 40 y-bins** (y in [16, 184]), and a 4:3 clip
-    fills all 40 y-bins but only **54 of the 60 x-bins**. The rest never fire.
+    x-bins but only 34 of the 40 y-bins (y in [16, 184]), and a 4:3 clip
+    fills all 40 y-bins but only 54 of the 60 x-bins. The rest never fire.
     That is lost resolution, fixed per aspect ratio and identical for every
-    clip of that shape; it is not distortion, and no object's shape depends on
+    clip of that shape. It is not distortion, and no object's shape depends on
     it. Trading it away was the point: a bin that never fires costs the network
     capacity, a bin that means something different per clip costs it the truth.
 
@@ -186,7 +185,7 @@ def _unique_names(objects) -> list:
     return names
 
 
-# --- Per-image state constructor ---
+# Per-image state constructor
 
 def entry_to_state(entry: dict, images_dir: str,
                    num_objs: int = MAX_OBJECTS,
@@ -229,7 +228,7 @@ def entry_to_state(entry: dict, images_dir: str,
             names + pad_names)
 
 
-# --- Dataset builder ---
+# Dataset builder
 
 def build_dataset(dataset_path: str = None, images_dir: str = None,
                   num_objs: int = MAX_OBJECTS, patch_size: int = PATCH_SIZE,
@@ -309,19 +308,3 @@ def build_transitions(states: np.ndarray, mode: str = "sequential"):
         raise ValueError(f"Unknown mode '{mode}'. Use 'sequential' or 'all_pairs'.")
 
     return np.array([pres, sucs])   # (2, num_pairs, num_objs, feature_dim)
-
-
-# --- Convenience: flat object_names for a single representative state ---
-
-def canonical_object_names(all_object_names: list) -> list:
-    """
-    Return the object name list for the first state in the dataset.
-    Used as the ``object_names`` argument to extract_fol_from_model when
-    all states share the same object set (e.g. a fixed scene with moving objects).
-
-    For mixed-scene datasets (like COCO) pass None to extract_fol_from_model
-    and annotate each state individually.
-    """
-    if not all_object_names:
-        return []
-    return all_object_names[0]

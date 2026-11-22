@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""model/latents/encode.py — shared model load + frame encode.
+"""model/latents/encode.py: shared model load + frame encode.
 
 Loads a trained FirstOrderSAE from `model_dir`, loads the npz the model was
 trained on (via `loaded_videos.json` manifest OR direct `--npz-path`), and
@@ -29,8 +29,8 @@ def load_model(model_dir):
 def load_npz_states(model_dir, npz_path=None):
     """Return the (N, num_objs, feat_dim) states array + auxiliary metadata.
 
-    Loads via the same pipeline as `metrics/extract_fol.py::load_vidvrd_data`
-    — auto-detects domain from `loaded_videos.json`
+    Loads via the same pipeline as `metrics/extract_fol.py::load_vidvrd_data`,
+    auto-detects domain from `loaded_videos.json`
     manifest.
 
     Returns
@@ -76,7 +76,7 @@ def load_npz_states(model_dir, npz_path=None):
     from model.loaders.image import preprocess
     from model.train.strips import bboxes_to_onehot
 
-    # PICSIZE differs per loader — pull from model.loaders.labeled_objects (canonical).
+    # PICSIZE differs per loader: pull from model.loaders.labeled_objects (canonical).
     from model.loaders.labeled_objects import PICSIZE
 
     picsize_grid = (np.array(PICSIZE) // 5).astype(int)
@@ -93,31 +93,6 @@ def load_npz_states(model_dir, npz_path=None):
     ).astype(np.float32)
 
     return states, bboxes_raw, per_state_names, frame_ids
-
-
-def encode_frame(ae, states, frame_idx):
-    """Encode a single frame to its binary latent code.
-
-    Parameters
-    ----------
-    ae         : loaded FirstOrderSAE
-    states     : (N, num_objs, feat_dim) — output of `load_npz_states`
-    frame_idx  : int (negative indices allowed)
-
-    Returns
-    -------
-    z : np.ndarray (U*P,) int  — binary latent (rounded)
-    """
-    import numpy as np
-    N = states.shape[0]
-    if frame_idx < 0:
-        frame_idx = N + frame_idx
-    if not (0 <= frame_idx < N):
-        raise IndexError(f"frame_idx {frame_idx} out of range [0, {N})")
-    x = states[frame_idx:frame_idx + 1]         # (1, num_objs, feat_dim)
-    z_continuous = ae.encode(x)                  # (1, U*P) float
-    z = np.asarray(z_continuous).round().astype(np.int8).reshape(-1)
-    return z
 
 
 def apply_in_batches(fn, states, batch=None):
@@ -138,10 +113,8 @@ def encode_all(ae, states, batch=None):
     """Every state encoded, as an (N, U*P) int8 array.
 
     `batch` encodes that many states per call to the model. Without it the
-    whole array goes in one call, which is what this did until 2026-10-11:
-    `export_latents.py` on the 14,314 states of the KIT role clips was
-    killed at 8 GB on 2026-10-10, so nothing could be exported from a real
-    clip set. Batching changes no value, only the peak memory.
+    whole array goes in one call, and a large clip set can run out of
+    memory. Batching changes no value, only the peak memory.
     """
     import numpy as np
     return apply_in_batches(ae.encode, states, batch).round().astype(

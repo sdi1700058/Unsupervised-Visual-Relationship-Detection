@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""model/latents/decode.py — shared latent -> feature vector -> bbox.
+"""model/latents/decode.py: shared latent -> feature vector -> bbox.
 
 The FirstOrderSAE decoder outputs a feature vector of the same layout as
 `blocks_activation` domain (see model.py :: labeled_objects_activation +
@@ -28,37 +28,16 @@ def _feat_layout(feat_dim):
     return patch_len, X, Y
 
 
-def decode_latent(ae, z):
-    """Decode one binary latent to the reconstructed feature vector.
-
-    Parameters
-    ----------
-    ae : loaded FirstOrderSAE.
-    z  : np.ndarray (U*P,) int  OR  (batch, U*P).
-
-    Returns
-    -------
-    features : np.ndarray (batch, num_objs, feat_dim) float
-    """
-    import numpy as np
-    z = np.asarray(z)
-    if z.ndim == 1:
-        z = z[None, :]
-    z_float = z.astype(np.float32)
-    recon = ae.decode(z_float)
-    return np.asarray(recon)
-
-
 def features_to_bboxes(features):
     """Convert decoded features to per-object bboxes in canvas pixel coords.
 
     Parameters
     ----------
-    features : np.ndarray (batch, num_objs, feat_dim) — output of `decode_latent`.
+    features : np.ndarray (batch, num_objs, feat_dim), output of `ae.decode`.
 
     Returns
     -------
-    bboxes : np.ndarray (batch, num_objs, 4) float — (x1, y1, x2, y2) in
+    bboxes : np.ndarray (batch, num_objs, 4) float, (x1, y1, x2, y2) in
              canvas pixel coords (CANVAS via PICSIZE).
     """
     import numpy as np
@@ -74,7 +53,7 @@ def features_to_bboxes(features):
     x2_oh = features[:, :, bbox_start + X + Y:bbox_start + 2 * X + Y]
     y2_oh = features[:, :, bbox_start + 2 * X + Y:bbox_start + 2 * X + 2 * Y]
 
-    # argmax → bin index → pixel via linear scaling to PICSIZE.
+    # argmax -> bin index -> pixel via linear scaling to PICSIZE.
     canvas_h, canvas_w = int(PICSIZE[0]), int(PICSIZE[1])
     x1 = np.argmax(x1_oh, axis=-1) * (canvas_w / X)
     y1 = np.argmax(y1_oh, axis=-1) * (canvas_h / Y)
@@ -82,21 +61,3 @@ def features_to_bboxes(features):
     y2 = np.argmax(y2_oh, axis=-1) * (canvas_h / Y)
 
     return np.stack([x1, y1, x2, y2], axis=-1).astype(np.float32)
-
-
-def decode_trace_to_bboxes(ae, z_trace):
-    """Convenience: decode a plan trace (list/array of latents) to bboxes.
-
-    Parameters
-    ----------
-    ae      : loaded FirstOrderSAE.
-    z_trace : np.ndarray (T, U*P) — one latent per plan step.
-
-    Returns
-    -------
-    bboxes : np.ndarray (T, num_objs, 4) float pixel coords.
-    """
-    import numpy as np
-    z_trace = np.asarray(z_trace)
-    features = decode_latent(ae, z_trace)         # (T, num_objs, feat_dim)
-    return features_to_bboxes(features)

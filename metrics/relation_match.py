@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""The relation matching of the supervisors (2026-09-15).
+"""The relation matching that the supervisors proposed.
 
 A relation is scored by the objects that take part in it, not by its name.
 The matching pairs estimated and true relations one to one, with the largest
 total Jaccard similarity (an assignment problem). Two scores come out:
 `mean_matched_similarity` divides by the matched pairs, and
 `coverage_weighted_score` divides by the larger set, so that it charges for
-both silence and noise. The record is `notes/thesis/SUPERVISOR.md` section 4.
+both silence and noise.
 """
 
 import os
@@ -95,18 +95,3 @@ def coverage_weighted_score(estimated, truth, ordered=False):
     pairs = match(estimated, truth, ordered=ordered)
     total = sum(s for _, _, s in pairs)
     return total / float(max(len(estimated), len(truth)))
-
-
-def report(estimated, truth, ordered=False):
-    """Both scores and the counts behind them, for a caller that writes prose."""
-    pairs = match(estimated, truth, ordered=ordered)
-    return {
-        "n_estimated": len(estimated),
-        "n_truth": len(truth),
-        "n_matched": len(pairs),
-        "mean_matched_similarity": (mean_matched_similarity(
-            estimated, truth, ordered=ordered)),
-        "coverage_weighted_score": (coverage_weighted_score(
-            estimated, truth, ordered=ordered) if truth else None),
-        "ordered": ordered,
-    }

@@ -5,12 +5,6 @@ import numpy as np
 import random
 import model
 import model.model
-from model.model import curry
-from model.train.hyperparameters import grid_search, nn_task
-from model.noise  import gaussian
-
-import keras.backend as K
-import tensorflow as tf
 
 import os
 import os.path
@@ -19,11 +13,11 @@ float_formatter = lambda x: "%.5f" % x
 import sys
 np.set_printoptions(threshold=sys.maxsize,formatter={'float_kind':float_formatter})
 
-# ── Canonical data directory (npz cache root per SPEC §I6) ─────────────
+# Canonical data directory (npz cache root)
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "npz")
 os.makedirs(DATA_DIR, exist_ok=True)
 
-# Video overfit npz keyspace — separate from default per-category cache
+# Video overfit npz keyspace: separate from default per-category cache
 # (data/npz/video/<ds>/<cat>-<fps>fps.npz) so single-video / sub-sample
 # experiments don't clobber the canonical cache.
 _VIDEO_OVERFIT_SUBDIR = "overfit"
@@ -140,12 +134,12 @@ def _print_blocksworld_info(path):
 
 
 ################################################################
-# ── Video overfit npz baking ───────────────────────────────────────────
+# Video overfit npz baking
 #
 # Writes a self-describing raw-arrays npz at
 #   data/npz/video/<dataset>/overfit/<out_name>.npz
 # Same key schema as the default per-category cache (model/loaders/cache.py)
-# so model/train/strips.py can consume both via the new `npz_path=` kwarg (Phase V3).
+# so model/train/strips.py can read both through the `npz_path=` kwarg.
 ################################################################
 
 def _safe_name(s):
@@ -194,9 +188,9 @@ def _bake_video_npz(loader_module, dataset_name, category, video_id, fps,
     Calls the loader's build_dataset(...) with video_id_filter set, then
     writes the raw-array npz at the overfit/ keyspace.
 
-    video_id : str | list[str] | None — when a list, the loader receives all
+    video_id : str | list[str] | None, when a list, the loader receives all
     ids and the default out_name is `<cat>-<N>vids-<sha1[:6]>-<fps>fps`.
-    patch_size : int | None — overrides the module default (PATCH_SIZE=32).
+    patch_size : int | None, overrides the module default (PATCH_SIZE=32).
     Increases pixel resolution per object slot; model.py auto-detects the new
     patch dim from the data tensor (no model.py change).
     annotations_dir / frames_dir : Path overrides forwarded to the loader.
@@ -265,7 +259,7 @@ def _bake_video_npz(loader_module, dataset_name, category, video_id, fps,
 def _parse_category(category):
     """Normalise the CLI category into what build_dataset expects.
 
-    'all' (or '*') means no filter at all — every video in the split.
+    'all' (or '*') means no filter at all: every video in the split.
     A comma-separated list becomes a list of names. Anything else is
     returned unchanged.
     """
@@ -292,10 +286,10 @@ def video_vidvrd(category=None, video_id=None, fps=3,
         most videos). Image stays from the real source-PTS jpeg; only the bbox
         list is reused. Valid when tracked objects are continuously visible.
 
-    patch_size : int | None — overrides per-object patch resolution (default
+    patch_size : int | None, overrides per-object patch resolution (default
         32 = puzzle_labeled_objects.PATCH_SIZE).
 
-    video_id : str | list[str] | None — comma-separated CLI list lands here as
+    video_id : str | list[str] | None, comma-separated CLI list lands here as
         a Python list and is forwarded as video_id_filter.
 
     category : one name, a comma-separated group ('dog,cat,bird'), or 'all'
@@ -340,7 +334,7 @@ def _parse_video_args(argv):
                         "hflip, translate, rescale, reverse. Each is applied "
                         "to a whole clip, so motion survives. 'jitter' also "
                         "exists but randomises every object every frame, "
-                        "which breaks the transitions the planner needs — "
+                        "which breaks the transitions the planner needs: "
                         "use it only as a control.")
     p.add_argument("--augment-copies", default=1, type=int,
                    help="randomised copies per augmentation that takes a "
