@@ -129,6 +129,24 @@ class TestAveragePrecision(unittest.TestCase):
         bad = average_precision(y, np.array([.1, .1, 1.0, .9, .8, .7]))
         self.assertGreater(good, bad)
 
+    def test_tied_scores_do_not_depend_on_the_row_order(self):
+        """Equal scores form one group, as in metrics.frame_eval."""
+        from metrics.predicate_probe import average_precision
+        from metrics.frame_eval import average_precision as frame_ap
+
+        s = np.array([0.4, 0.4, 0.4, 0.0])
+        for y in (np.array([1, 0, 0, 0]), np.array([0, 0, 1, 0])):
+            self.assertAlmostEqual(average_precision(y, s), 1.0 / 3.0)
+            self.assertAlmostEqual(average_precision(y, s), frame_ap(y, s))
+
+    def test_one_score_for_every_row_gives_the_base_rate(self):
+        """The prior baseline gives every test row the same score."""
+        from metrics.predicate_probe import average_precision
+
+        y = np.array([1, 1, 0, 0, 0, 0, 0, 0])
+        self.assertAlmostEqual(average_precision(y, np.full(8, 0.25)), 0.25)
+        self.assertAlmostEqual(average_precision(y[::-1], np.full(8, 0.25)), 0.25)
+
 
 class TestProbes(unittest.TestCase):
 

@@ -201,22 +201,27 @@ def temporal_split(frames, test_frac=0.3):
 
 
 def average_precision(y_true, scores):
-    """Area under the precision-recall curve, by the standard step rule.
+    """Area under the precision-recall curve, by the rule of scikit-learn 0.24.2.
 
+    Equal scores form one group, so the row order inside a tie does not change
+    the AP. This is the rule of `metrics.frame_eval.average_precision`. The
+    module does not import it, because `frame_eval` imports this module.
     None when the label has only one class present, because AP is undefined
     there rather than zero (`SPEC.md` V29).
     """
-    y = np.asarray(y_true, dtype=np.float64).reshape(-1)
+    y = np.asarray(y_true, dtype=np.float64).reshape(-1) > 0
     s = np.asarray(scores, dtype=np.float64).reshape(-1)
-    n_pos = int((y > 0).sum())
+    n_pos = int(y.sum())
     if n_pos == 0 or n_pos == len(y):
         return None
 
     order = np.argsort(-s, kind="mergesort")
-    y = y[order]
-    tp = np.cumsum(y)
-    precision = tp / np.arange(1, len(y) + 1)
-    return float((precision * y).sum() / n_pos)
+    s, y = s[order], y[order]
+    ends = np.r_[np.nonzero(np.diff(s))[0], len(s) - 1]
+    tp = np.cumsum(y)[ends].astype(np.float64)
+    precision = tp / (ends + 1.0)
+    recall = tp / n_pos
+    return float(np.sum(np.diff(np.r_[0.0, recall]) * precision))
 
 
 def ridge_probe(X_train, y_train, X_test, alpha=1.0):
