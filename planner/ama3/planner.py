@@ -30,7 +30,6 @@ install_roswell.sh builds them.
 
 import os
 import subprocess
-import time
 from pathlib import Path
 
 
@@ -125,26 +124,12 @@ def call_fast_downward(domain, problem, out_dir, time_budget_s=600):
     checkout layout we do not have. What matters for fidelity is that the
     PDDL comes from the author's lisp, not which script starts the planner,
     so we call the binary ourselves with the same search configuration.
+    The pddl planner has the same call. It deletes old plan files and checks
+    the exit code.
     """
-    from planner.pddl.planner import find_fast_downward
+    from planner.pddl.planner import call_fast_downward as pddl_call
 
-    binary = find_fast_downward()
-    if binary is None:
-        raise RuntimeError(
-            "fast-downward.py not found. Run planner/install_fd.sh")
-
-    plan_file = Path(out_dir) / "sas_plan"
-    began = time.time()
-    subprocess.run(
-        [binary,
-         "--search-time-limit", str(time_budget_s),
-         "--plan-file", str(plan_file),
-         str(domain), str(problem),
-         "--search", "astar(lmcut())"],   # SPEC V15
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        universal_newlines=True, cwd=str(out_dir))
-
-    return plan_file, time.time() - began
+    return pddl_call(domain, problem, out_dir, time_budget_s)
 
 
 def read_plan(plan_file):

@@ -8,6 +8,7 @@ real model belongs in a smoke run, not here.
     python3 -m unittest tests/test_pure_functions.py
 """
 
+import os
 import sys
 import tempfile
 import unittest
@@ -829,6 +830,70 @@ class TestPddl(unittest.TestCase):
 
         self.assertEqual(len(trace), 2)
         np.testing.assert_array_equal(trace[-1], [0, 1, 1, 0])
+
+    def _fake_fast_downward(self, folder, code, writes_plan):
+        """A stand-in for fast-downward.py that exits with `code`."""
+        body = "#!/bin/sh\n"
+        if writes_plan:
+            body += ('while [ $# -gt 0 ]; do\n'
+                     '  if [ "$1" = "--plan-file" ]; then printf "(act_0)\\n" > "$2"; fi\n'
+                     '  shift\n'
+                     'done\n')
+        body += "exit %d\n" % code
+        path = Path(folder) / "fake-fast-downward.py"
+        path.write_text(body)
+        path.chmod(0o755)
+        return str(path)
+
+    def _pddl_solve(self, code, writes_plan):
+        """`_solve` of the pddl planner, with an old plan in the folder."""
+        from unittest import mock
+        from planner.pddl.planner import _solve
+
+        pre, suc = self.pre, self.suc
+
+        class Export(object):
+            def transitions(self):
+                return pre, suc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            out.mkdir()
+            (out / "sas_plan").write_text("(act_2)\n")
+            fd = self._fake_fast_downward(tmp, code, writes_plan)
+            with mock.patch.dict(os.environ, {"FAST_DOWNWARD": fd}):
+                return _solve(np.array([0, 1, 0, 0]), np.array([0, 1, 1, 0]),
+                              self.pre, 5, str(out), export=Export())
+
+    def test_a_failed_run_does_not_return_an_old_plan(self):
+        found, trace, _, _ = self._pddl_solve(code=23, writes_plan=False)
+        self.assertFalse(found)
+        self.assertEqual(len(trace), 0)
+
+    def test_a_plan_with_a_failure_exit_code_is_not_found(self):
+        found, _, _, _ = self._pddl_solve(code=12, writes_plan=True)
+        self.assertFalse(found)
+
+    def test_a_successful_run_returns_its_new_plan(self):
+        found, _, _, info = self._pddl_solve(code=0, writes_plan=True)
+        self.assertTrue(found)
+        self.assertEqual(info["plan_operators"], [0])
+
+    def test_ama3_call_does_not_keep_an_old_plan(self):
+        from unittest import mock
+        from planner.ama3.planner import call_fast_downward
+
+        for code, writes_plan, kept in ((23, False, False), (12, True, False),
+                                        (0, True, True)):
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "out"
+                out.mkdir()
+                (out / "sas_plan").write_text("(a2)\n")
+                fd = self._fake_fast_downward(tmp, code, writes_plan)
+                with mock.patch.dict(os.environ, {"FAST_DOWNWARD": fd}):
+                    plan_file, _ = call_fast_downward(
+                        out / "domain.pddl", out / "problem.pddl", out, 5)
+                self.assertEqual(plan_file.exists(), kept, (code, writes_plan))
 
 
 class TestMetrics(unittest.TestCase):

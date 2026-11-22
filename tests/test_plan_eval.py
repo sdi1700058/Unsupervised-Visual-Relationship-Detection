@@ -87,6 +87,17 @@ class RunTests(unittest.TestCase):
                  real_changes=1, memorisation={"states": 1.0}, search_seconds=1.0, cost=2)]}
         self.assertIn("| r | s | blind | 2 | 0.50 | 1 |", pe.table(res))
 
+    def test_the_paper_line_counts_a_start_equal_to_goal_apart(self):
+        res = {"records": [
+            dict(rule="r", setup="ama1_all", planner="blind", found=True,
+                 reason="start_is_goal", seconds=0.0, plan_length=0,
+                 real_changes=0, memorisation={"states": None}, search_seconds=0.0, cost=0),
+            dict(rule="r", setup="ama1_all", planner="blind", found=False,
+                 reason="out_of_time", seconds=60.0, plan_length=0,
+                 real_changes=1, memorisation={"states": None}, search_seconds=None, cost=None)]}
+        self.assertIn("0 of 2 solved, 1 start is goal, mean search time None s, "
+                      "mean plan cost None.", pe.table(res))
+
     def test_rules_keep_only_the_named_rules(self):
         tmp = tempfile.mkdtemp()
         try:

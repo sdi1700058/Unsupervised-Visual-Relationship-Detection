@@ -215,16 +215,27 @@ def find_fast_downward():
     return which("fast-downward.py")
 
 
+# The Fast Downward exit codes 0 to 3 mean that it found a plan (planner/sas.py).
+PLAN_FOUND = (0, 1, 2, 3)
+
+
 def call_fast_downward(domain, problem, out_dir, time_budget_s=60):
-    """Run the planner. Fixed search config so reruns match (SPEC V15)."""
+    """Run the planner. Fixed search config so reruns match (SPEC V15).
+
+    The function deletes the old plan files before the run. After an exit
+    code that is not in PLAN_FOUND, it deletes the new plan files too, so
+    that the caller finds no plan.
+    """
     binary = find_fast_downward()
     if binary is None:
         raise RuntimeError(
             "fast-downward.py not found. Run planner/install_fd.sh")
 
     plan_file = Path(out_dir) / "sas_plan"
+    for old in Path(out_dir).glob("sas_plan*"):
+        old.unlink()
     began = time.time()
-    subprocess.run(
+    proc = subprocess.run(
         [binary,
          "--search-time-limit", str(time_budget_s),
          "--plan-file", str(plan_file),
@@ -232,8 +243,11 @@ def call_fast_downward(domain, problem, out_dir, time_budget_s=60):
          "--search", "astar(lmcut())"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         universal_newlines=True, cwd=str(out_dir))
-
-    return plan_file, time.time() - began
+    wall = time.time() - began
+    if proc.returncode not in PLAN_FOUND:
+        for written in Path(out_dir).glob("sas_plan*"):
+            written.unlink()
+    return plan_file, wall
 
 
 def _solve(z_init, z_goal, z_all, time_budget_s, out_dir, export=None,

@@ -156,12 +156,16 @@ def table(result):
             else "%.2f" % _mean([x["memorisation"]["states"] for x in rs])))
     paper = [r for r in result["records"]
              if r["setup"] == "ama1_all" and r["planner"] == "blind"]
+    # A start equal to its goal counts as not solved, as in the table.
+    solved = [r for r in paper if r["found"] and r["reason"] != "start_is_goal"]
     out.append("")
     out.append("FOSAE paper setup (AMA1 from all transitions, blind search): "
-               "%d of %d solved, mean search time %s s, mean plan cost %s." % (
-                   sum(r["found"] for r in paper), len(paper),
-                   _mean([r["search_seconds"] for r in paper if r["found"]]),
-                   _mean([r["cost"] for r in paper if r["found"]])))
+               "%d of %d solved, %d start is goal, mean search time %s s, "
+               "mean plan cost %s." % (
+                   len(solved), len(paper),
+                   sum(r["reason"] == "start_is_goal" for r in paper),
+                   _mean([r["search_seconds"] for r in solved]),
+                   _mean([r["cost"] for r in solved])))
     reasons = {}
     for r in result["records"]:
         reasons[r["reason"]] = reasons.get(r["reason"], 0) + 1
