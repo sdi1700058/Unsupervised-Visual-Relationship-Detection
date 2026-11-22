@@ -79,3 +79,8 @@ repository.
 Each dataset moves through download, prepare, screen, oracle, and verify
 stages. `runs/data/` and `runs/eval/` hold the Slurm job for each stage that
 needs a compute node rather than a login node.
+
+## Third-party code
+
+[THIRD_PARTY.md](THIRD_PARTY.md) lists the code from other projects that this
+repository holds or uses, with the source, the version and the licence of each.

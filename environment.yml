@@ -1,3 +1,6 @@
+# This file comes from environment.yml of latplan-fosae, commit ea03c0f, with
+# changes (https://github.com/guicho271828/latplan-fosae). latplan-fosae has no
+# licence file. THIRD_PARTY.md, section 1, gives the details.
 
 name : fosae
 dependencies:

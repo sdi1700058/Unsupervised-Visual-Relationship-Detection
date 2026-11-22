@@ -68,6 +68,7 @@ def _reference_viou(traj_1, duration_1, traj_2, duration_2):
     """A literal transcription of the reference loop, kept slow on purpose.
 
     Source: https://github.com/xdshang/VidVRD-helper/blob/master/evaluation/common.py
+    Copyright (c) 2017-2019 Xindi Shang, MIT licence, see `THIRD_PARTY.md`.
     """
     if duration_1[0] >= duration_2[1] or duration_1[1] <= duration_2[0]:
         return 0.

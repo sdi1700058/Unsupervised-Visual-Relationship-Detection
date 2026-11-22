@@ -22,6 +22,9 @@ the paper text. Read on 2026-09-05 from:
 - https://github.com/xdshang/VidVRD-helper/blob/master/evaluation/common.py
 - https://github.com/xdshang/VidVRD-helper/blob/master/dataset/dataset.py
 
+VidVRD-helper is Copyright (c) 2017-2019 Xindi Shang, under the MIT licence.
+`THIRD_PARTY.md` (sections 2 and 7) holds the notice and the licence text.
+
 The same toolkit scores VidVRD and VidOR, and both datasets ship the same
 annotation schema, so one implementation serves both.
 

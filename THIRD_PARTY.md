@@ -56,6 +56,12 @@ These changes adapt the network to object slots from video. Of the 14 copies,
 8 have no changed line, and `model/model.py` has the most changes (195 lines
 added, 36 lines removed).
 
+`tools/datasets/setup_dataset.py` has a share of 0.086, because most of its
+lines are new. Its imports, `puzzle()` and parts of `main()` come from upstream
+`setup-dataset.py` (upstream lines 1-33 and 53-74), with new paths.
+`setup.py`, `environment.yml` and `setup_dataset.py` give the source in their
+first lines.
+
 ### Upstream Latplan at run time
 
 The planner in `planner/ama3/` runs the upstream Latplan AMA3 tools
@@ -89,9 +95,12 @@ How this repository uses it:
   `voc_ap`, `eval_detection_scores`, `eval_tagging_scores` and `evaluate`. The
   text is new: 23 of its 977 non-blank, non-comment lines match
   `evaluation/visual_relation_detection.py`.
-- `tests/test_m7_map.py:68-70` holds a literal copy of the `viou` loop of
+- `tests/test_m7_map.py:68-71` holds a literal copy of the `viou` loop of
   `evaluation/common.py`. 36 of the 87 non-blank, non-comment lines of
   `common.py` match.
+- `relation_instances` in `metrics/triplet_eval.py:179-181` follows
+  `Dataset.get_relation_insts` of `dataset/dataset.py`. It makes the same keys
+  in the same order of steps. Its docstring holds the copyright notice.
 
 The MIT licence says: "The above copyright notice and this permission notice
 shall be included in all copies or substantial portions of the Software." The
@@ -108,7 +117,7 @@ licence text is in section 7.
 How this repository uses it:
 
 - `metrics/ivt_eval.py:136` imports `ivtmetrics.recognition.Recognition`.
-  `metrics/ivt_eval.py:372` records the package version in the output.
+  `metrics/ivt_eval.py:376` records the package version in the output.
 - `metrics/ivt_eval.py` also holds its own numpy version of the scores and a
   copy of `Disentangle.decompose` (`metrics/ivt_eval.py:2-10`). The text is
   new: 4 of its 392 non-blank, non-comment lines match `recognition.py`, and 4
@@ -126,7 +135,7 @@ How this repository uses it:
   `GPL-3.0`.
 - Use: `planner/install_fd.sh:25-42` clones the tag and builds it in
   `data/deps/fast-downward/`, which is not in git.
-  `planner/pddl/planner.py:196-233` finds `fast-downward.py` and runs it as a
+  `planner/pddl/planner.py:196-250` finds `fast-downward.py` and runs it as a
   separate program.
 - This repository holds no Fast Downward code. If a release includes Fast
   Downward or its binaries, the GPL-3.0 terms apply to that part.

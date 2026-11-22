@@ -177,9 +177,9 @@ def _boxes_per_frame(doc):
 
 
 def relation_instances(doc):
-    """The true relation instances of one document, as
-    `Dataset.get_relation_insts` of the toolkit gives them. An instance with
-    a missing box on a frame of its interval drops."""
+    """True relation instances, as VidVRD-helper `Dataset.get_relation_insts`
+    gives them (Copyright (c) 2017-2020 Xindi Shang, MIT, see THIRD_PARTY.md).
+    An instance with a missing box on a frame of its interval drops."""
     category = dict((so["tid"], so["category"])
                     for so in doc.get("subject/objects", []))
     frames = _boxes_per_frame(doc)

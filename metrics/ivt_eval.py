@@ -156,6 +156,10 @@ def _decompose_once(m):
     The copy holds `m` by a weak reference. A strong one makes a reference
     cycle, and the arrays of `m` then stay in memory until the cycle
     collector runs: the four VidVRD sources of job 51132104 used 25 GB.
+
+    ivtmetrics is Copyright (c) 2022, Research Group CAMMA, under the BSD
+    2-Clause licence. `THIRD_PARTY.md` (sections 3 and 7) holds the notice
+    and the licence text.
     """
     owner, bank, groups = weakref.ref(m), m.bank, {}
 

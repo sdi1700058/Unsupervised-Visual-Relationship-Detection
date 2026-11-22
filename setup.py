@@ -1,4 +1,7 @@
 #!/bin/env python3
+# This file comes from setup.py of latplan-fosae, commit ea03c0f, with changes
+# (https://github.com/guicho271828/latplan-fosae). latplan-fosae has no
+# licence file. THIRD_PARTY.md, section 1, gives the details.
 
 from setuptools import setup, find_packages
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-
+# Parts come from setup-dataset.py of latplan-fosae, commit ea03c0f, no licence file: see THIRD_PARTY.md.
 from model import config
 import numpy as np
 import random
