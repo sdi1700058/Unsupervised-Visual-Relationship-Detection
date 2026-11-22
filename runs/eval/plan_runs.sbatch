@@ -11,7 +11,9 @@
 # 5 sources x 4 setups x 2 planners = 40 tasks, numbered 0 to 39.
 #
 # Inputs: DS, OUT (as in evaluate.sbatch), and optional TIME_LIMIT,
-# MEMORY_LIMIT and PER_RULE for each planner call.
+# MEMORY_LIMIT and PER_RULE for each planner call. Optional TASKS: a task file
+# of planner/tasks.py, the same tasks for every source. Without it, the general
+# tasks of each source depend on its own latents (planner/tasks.py).
 #SBATCH --job-name=plan-runs
 #SBATCH --partition=normal
 #SBATCH --cpus-per-task=1
@@ -39,6 +41,7 @@ args=(--dataset "${DS}" --setups "${setup}" --planners "${planner}"
       --time-limit "${TIME_LIMIT:-60s}" --memory-limit "${MEMORY_LIMIT:-4G}"
       --out "${OUT}/plans/${source}/${setup}_${planner}")
 [[ -n "${PER_RULE:-}" ]] && args+=(--per-rule "${PER_RULE}")
+[[ -n "${TASKS:-}" ]] && args+=(--tasks "${TASKS}")
 case "${source}" in
     rep*) run="${RUNS[$((${source#rep} - 1))]}"
           args+=(--export "${run}/planner_export.npz" --run "${run}") ;;

@@ -67,14 +67,16 @@ while read -r url; do
     [[ -n "${name}" ]] || name="$(basename "${url%%\?*}")"
     out="${DEST}/${name}"
 
-    # A complete file is left alone. A part-file is continued.
-    if [[ -s "${out}" && ! -s "${out}.part" ]]; then
+    # A complete file is left alone. A part-file is continued. curl writes
+    # into "${out}.part", and the job renames it only when curl succeeds.
+    if [[ -s "${out}" ]]; then
         say "have ${name} ($(du -h "${out}" | cut -f1))"
         skipped=$((skipped + 1)); continue
     fi
 
     say "fetching ${name}"
-    if curl -fL --retry 5 --retry-delay 10 -C - "${url}" -o "${out}"; then
+    if curl -fL --retry 5 --retry-delay 10 -C - "${url}" -o "${out}.part" \
+            && mv -f "${out}.part" "${out}"; then
         say "got ${name} ($(du -h "${out}" | cut -f1))"
         ok=$((ok + 1))
     else

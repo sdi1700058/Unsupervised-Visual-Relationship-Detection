@@ -59,6 +59,7 @@ ${PY} planner/oracle_source.py "${ANN}" "${E1}" "${ORACLE}" --max-objects "${N}"
 ${PY} metrics/sources.py "${E1}" "${RANDOM_EXPORT}" --source random --seed 0
 
 # Each step writes its own log, and a failed step does not stop the others.
+# A subshell inherits set -e, so each step in it ends with "|| rc=1".
 step() {
     local name=$1; shift
     if "$@" > "${OUT}/log_${name}.txt" 2>&1; then echo "ok ${name} $(date +%T)"
@@ -70,16 +71,20 @@ r=0
 for run in "${RUNS[@]}"; do
     r=$((r + 1))
     E="${run}/planner_export.npz"
-    ( step "triplet_rep${r}" ${PY} metrics/triplet_eval.py --dataset "${DS}" \
-          --export "${E}" --run "${run}" --out "${OUT}/triplet/rep${r}"
+    ( rc=0
+      step "triplet_rep${r}" ${PY} metrics/triplet_eval.py --dataset "${DS}" \
+          --export "${E}" --run "${run}" --out "${OUT}/triplet/rep${r}" || rc=1
       step "ivt_rep${r}" ${PY} metrics/ivt_eval.py --dataset "${DS}" \
-          --export "${E}" --run "${run}" --out "${OUT}/triplet/rep${r}" ) &
+          --export "${E}" --run "${run}" --out "${OUT}/triplet/rep${r}" || rc=1
+      exit "${rc}" ) &
     pids+=("$!")
 done
-( step triplet_random ${PY} metrics/triplet_eval.py --dataset "${DS}" \
-      --export "${RANDOM_EXPORT}" --run "${FIRST}" --out "${OUT}/triplet/random"
+( rc=0
+  step triplet_random ${PY} metrics/triplet_eval.py --dataset "${DS}" \
+      --export "${RANDOM_EXPORT}" --run "${FIRST}" --out "${OUT}/triplet/random" || rc=1
   step ivt_random ${PY} metrics/ivt_eval.py --dataset "${DS}" \
-      --export "${RANDOM_EXPORT}" --run "${FIRST}" --out "${OUT}/triplet/random" ) &
+      --export "${RANDOM_EXPORT}" --run "${FIRST}" --out "${OUT}/triplet/random" || rc=1
+  exit "${rc}" ) &
 pids+=("$!")
 PAIRS=()
 for run in "${RUNS[@]}"; do PAIRS+=(--pair "${run}/planner_export.npz" "${run}"); done
