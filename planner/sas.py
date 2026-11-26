@@ -15,12 +15,23 @@ import time
 from planner.pddl.planner import find_fast_downward
 
 PLANNERS = ("blind", "lmcut", "mands", "lama_first")
+# The Merge-and-Shrink search of Latplan (AMA3). Fast Downward 24.06 needs
+# the parentheses after each scoring function.
+MANDS = ("astar(merge_and_shrink(shrink_strategy=shrink_bisimulation(greedy=false),"
+         "merge_strategy=merge_sccs(order_of_sccs=topological,"
+         "merge_selector=score_based_filtering(scoring_functions="
+         "[goal_relevance(),dfp(),total_order()])),"
+         "label_reduction=exact(before_shrinking=true,before_merging=false),"
+         "max_states=50k,threshold_before_merge=1))")
 CONFIG = {"blind": ["--search", "astar(blind())"],
           "lmcut": ["--search", "astar(lmcut())"],
-          "mands": ["--alias", "seq-opt-merge-and-shrink"],
+          "mands": ["--search", MANDS],
           "lama_first": ["--alias", "lama-first"]}
+# Exit code 12: the search stopped without a plan and without a limit
+# (src/search/planner.cc). A* stops so only when it expanded every
+# reachable state, so no plan exists.
 REASONS = {0: "found", 1: "found", 2: "found", 3: "found",
-           10: "unsolvable", 11: "unsolvable", 12: "incomplete",
+           10: "unsolvable", 11: "unsolvable", 12: "exhausted",
            20: "out_of_memory", 22: "out_of_memory",
            21: "out_of_time", 23: "out_of_time",
            24: "out_of_memory_and_time"}

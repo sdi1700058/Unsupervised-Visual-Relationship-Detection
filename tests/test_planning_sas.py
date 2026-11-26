@@ -18,6 +18,23 @@ OPS = [{"pre": {0: 0}, "add": [0], "del": [], "count": 1},
        {"pre": {2: 0}, "add": [2], "del": [], "count": 1}]
 
 
+class ConfigTests(unittest.TestCase):
+    def test_exit_code_12_means_the_search_space_is_exhausted(self):
+        # Fast Downward 24.06 exits with 12 when a search stops without a
+        # plan and without a limit (src/search/planner.cc). A* stops this
+        # way only after it expands every reachable state.
+        self.assertEqual(sas.REASONS[12], "exhausted")
+
+    def test_merge_and_shrink_is_the_search_of_latplan(self):
+        flag, search = sas.CONFIG["mands"]
+        self.assertEqual(flag, "--search")
+        self.assertTrue(search.startswith("astar(merge_and_shrink("))
+        for part in ("shrink_bisimulation(greedy=false)", "merge_sccs(",
+                     "goal_relevance()", "dfp()", "total_order()",
+                     "max_states=50k", "threshold_before_merge=1"):
+            self.assertIn(part, search)
+
+
 class WriterTests(unittest.TestCase):
     def test_the_file_has_one_variable_for_each_bit(self):
         tmp = tempfile.mkdtemp()
@@ -99,7 +116,8 @@ class PlannerTests(unittest.TestCase):
         r = sas.run_planner(path, "blind", self.tmp, time_limit="60s",
                             memory_limit="2G")
         self.assertFalse(r["found"])
-        self.assertIn(r["reason"], ("unsolvable", "incomplete"))
+        self.assertEqual(r["returncode"], 12)
+        self.assertEqual(r["reason"], "exhausted")
 
 
 if __name__ == "__main__":
