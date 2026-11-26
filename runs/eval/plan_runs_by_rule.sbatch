@@ -6,12 +6,14 @@
 #   sbatch --array=0-9 --export=ALL,DS=se,OUT=workbench/eval/pipeline/<date>,PLANS=plans_10m,RULES="S1_action general_k2" \
 #          runs/eval/plan_runs_by_rule.sbatch
 #
-# Sources: rep1, rep2, rep3, oracle, random (seed 0). Task i takes source
-# i / (number of rules) and rule i % (number of rules). The array is 0 to
-# 5 x (number of rules) - 1.
+# Sources: rep1, rep2, rep3, oracle, random (seed 0) by default, or the
+# list in SOURCES_LIST. randomN is the random source with seed N, and random
+# is seed 0. Task i takes source i / (number of rules) and rule
+# i % (number of rules). The array is 0 to (number of sources) x (number of
+# rules) - 1.
 # Inputs: DS, OUT and RULES. Optional: PLANS (default plans_10m), SETUP
 # (default weakest_train), PLANNER (default blind), TIME_LIMIT (default 10m),
-# MEMORY_LIMIT (default 8G), PER_RULE, TASKS (a task file of planner/tasks.py,
+# MEMORY_LIMIT (default 8G), SOURCES_LIST, PER_RULE, TASKS (a task file of planner/tasks.py,
 # the same tasks for every source). Run evaluate.sbatch first for runs.txt and
 # the oracle source.
 #SBATCH --job-name=plan-rule
@@ -28,7 +30,7 @@ cd "${SLURM_SUBMIT_DIR:-$PWD}"
 [[ -n "${DS:-}" && -n "${OUT:-}" && -n "${RULES:-}" ]] || { echo "FATAL: set DS, OUT and RULES" >&2; exit 2; }
 export TMPDIR="${PWD}/.claude/tmp" PYTHONDONTWRITEBYTECODE=1
 OUT="${OUT}/${DS}"
-SOURCES=(rep1 rep2 rep3 oracle random)
+read -r -a SOURCES <<< "${SOURCES_LIST:-rep1 rep2 rep3 oracle random}"
 read -r -a RULE_LIST <<< "${RULES}"
 i="${SLURM_ARRAY_TASK_ID:?run as an array job}"
 source="${SOURCES[$((i / ${#RULE_LIST[@]}))]}"
@@ -47,8 +49,9 @@ case "${source}" in
           args+=(--export "${run}/planner_export.npz" --run "${run}") ;;
     oracle) args+=(--export "${RUNS[0]}/planner_export.npz" --run "${RUNS[0]}"
                    --source oracle --oracle "${OUT}/sources/oracle.npz") ;;
-    random) args+=(--export "${RUNS[0]}/planner_export.npz" --run "${RUNS[0]}"
-                   --source random --seed 0) ;;
+    random*) seed="${source#random}"
+             args+=(--export "${RUNS[0]}/planner_export.npz" --run "${RUNS[0]}"
+                    --source random --seed "${seed:-0}") ;;
 esac
 echo "== ${DS} ${source} ${setup} ${planner} ${rule} $(date +%T)"
 .venv-local/bin/python planner/plan_eval.py "${args[@]}"

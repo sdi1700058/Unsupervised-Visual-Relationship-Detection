@@ -4,8 +4,9 @@
 #
 #   sbatch --export=ALL,OUT=workbench/eval/pipeline/<date> runs/eval/finish.sbatch
 #
-# Optional: PLANS, the plans folder of each dataset (default plans), and
-# TABLES=0, which skips the triplet and ivt tables.
+# Optional: PLANS, the plans folder of each dataset (default plans),
+# TABLES=0, which skips the triplet and ivt tables, and SOURCES_LIST, the
+# sources to check (default rep1 rep2 rep3 random, randomN for seed N).
 #
 # For each dataset in OUT: planner/plan_check.py check on the plans of the
 # output and random sources, plan_check table with the oracle plans, and the
@@ -35,8 +36,9 @@ for dir in "${OUT}"/*/; do
     mapfile -t RUNS < "${dir}runs.txt"
     echo "== ${ds} $(date +%T)"
     args=()
-    for source in rep1 rep2 rep3 random; do
-        if [[ "${source}" == random ]]; then run="${RUNS[0]}"; else run="${RUNS[$((${source#rep} - 1))]}"; fi
+    read -r -a CHECK <<< "${SOURCES_LIST:-rep1 rep2 rep3 random}"
+    for source in "${CHECK[@]}"; do
+        if [[ "${source}" == random* ]]; then run="${RUNS[0]}"; else run="${RUNS[$((${source#rep} - 1))]}"; fi
         checked=()
         for plans in "${dir}${PLANS}/${source}"/*/plans_*_test.json; do
             [[ -f "${plans}" ]] || continue
