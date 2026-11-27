@@ -525,6 +525,49 @@ class TestOneToOneAssignment(unittest.TestCase):
         self.assertEqual(agreement[2], 1.0)
 
 
+class TestJaccardAssignment(unittest.TestCase):
+    """The one-to-one map of the report of 15/09 (interface C6): the
+    Hungarian method on the Jaccard index of predicate and true name, not
+    on the raw count of `one_to_one_assignment`.
+    """
+
+    def test_the_jaccard_map_differs_from_the_count_map(self):
+        # 8 rows, two predicates (the columns of X) and two true names, "in"
+        # and "on" (the columns of Y). The raw count of predicate 0 is
+        # higher with "on" (4 against 1 for "in"), so the count map pairs
+        # predicate 0 with "on". Predicate 0 is on in 7 of the 8 rows, so
+        # its Jaccard index with "on" is only 4 / (7 + 4 - 4) = 4 / 7, below
+        # its Jaccard index of 1 / 2... the exact fractions below are the
+        # hand check.
+        X = np.array([[1, 1], [1, 0], [1, 0], [1, 0], [1, 1], [1, 0],
+                     [1, 1], [0, 0]])
+        Y = np.array([[0, 1], [0, 0], [0, 1], [0, 0], [1, 1], [0, 0],
+                     [0, 1], [1, 0]])
+        count_names, _ = te.one_to_one_assignment(X, Y)
+        jaccard_names, jaccard_agreement = te.jaccard_assignment(X, Y)
+        self.assertEqual(count_names.tolist(), [1, 0])
+        self.assertEqual(jaccard_names.tolist(), [0, 1])
+        self.assertAlmostEqual(jaccard_agreement[0], 1.0 / 8.0)
+        self.assertAlmostEqual(jaccard_agreement[1], 3.0 / 4.0)
+
+    def test_a_predicate_past_the_names_makes_no_prediction(self):
+        # Three predicates, two true names. The third predicate never
+        # coincides with a true name, so it gets no partner.
+        X = np.array([[1, 0, 0], [1, 0, 0], [0, 1, 0], [0, 1, 0],
+                     [0, 0, 1]])
+        Y = np.array([[1, 0], [1, 0], [0, 1], [0, 1], [0, 0]])
+        names, agreement = te.jaccard_assignment(X, Y)
+        self.assertEqual(names.tolist(), [0, 1, -1])
+        self.assertEqual(agreement[2], 0.0)
+
+    def test_a_predicate_with_jaccard_zero_to_its_only_partner_gets_none(self):
+        X = np.array([[1], [1]])
+        Y = np.array([[0], [0]])
+        names, agreement = te.jaccard_assignment(X, Y)
+        self.assertEqual(names.tolist(), [-1])
+        self.assertEqual(agreement.tolist(), [0.0])
+
+
 class TestDatasetSpec(unittest.TestCase):
 
     def test_an_export_and_a_run_give_the_split_of_the_run(self):
@@ -581,9 +624,24 @@ class TestRunDataset(unittest.TestCase):
             self.assertEqual(check["clips_over_200"], 0)
 
     def test_perfect_and_the_routes_find_the_one_instance(self):
-        for predictor in ("perfect", "ridge", "m1_cv", "m1_fit", "one_to_one"):
+        for predictor in ("perfect", "ridge", "m1_cv", "m1_fit",
+                          "one_to_one", "jaccard_1to1"):
             self.assertEqual(self.row("test", predictor)["official"]["mAP"],
                              1.0, predictor)
+
+    def test_jaccard_1to1_is_a_route_and_the_old_routes_keep_their_values(
+            self):
+        self.assertIn("jaccard_1to1", te.ROUTES)
+        with open(os.path.join(self.out, "metrics_se.json")) as f:
+            m = json.load(f)
+        predictors = set(r["predictor"] for r in m["rows"])
+        self.assertIn("jaccard_1to1", predictors)
+        for predictor, want in (("perfect", 1.0), ("ridge", 1.0),
+                                ("m1_cv", 1.0), ("m1_fit", 1.0),
+                                ("one_to_one", 1.0)):
+            row = [r for r in m["rows"]
+                  if r["clips"] == "test" and r["predictor"] == predictor][0]
+            self.assertEqual(row["official"]["mAP"], want, predictor)
 
     def test_fosae_names_score_zero(self):
         self.assertEqual(self.row("test", "fosae_names")["official"]["mAP"],

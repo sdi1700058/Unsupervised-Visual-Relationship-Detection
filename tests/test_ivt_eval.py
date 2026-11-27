@@ -359,10 +359,24 @@ class TestRunDataset(unittest.TestCase):
     def test_both_readouts_find_on_and_miss_in(self):
         # "on" ranks its 4 frames first: AP 1. "in" has one score on
         # every frame: AP 3/10. The mean is 0.65.
-        for route in ("ridge", "m1_cv", "m1_fit", "one_to_one"):
+        for route in ("ridge", "m1_cv", "m1_fit", "one_to_one",
+                      "jaccard_1to1"):
             got = self.row("test", route)["package"]["ivt"]
             np.testing.assert_allclose(got["AP"], [0.3, 1.0], atol=1e-12)
             self.assertAlmostEqual(got["mAP"], 0.65, places=12)
+
+    def test_jaccard_1to1_is_a_route_and_the_old_routes_keep_their_values(
+            self):
+        self.assertIn("jaccard_1to1", ie.ROUTES)
+        with open(os.path.join(self.out, "ivt_se.json")) as f:
+            m = json.load(f)
+        predictors = set(r["predictor"] for r in m["rows"])
+        self.assertIn("jaccard_1to1", predictors)
+        for predictor in ("ridge", "m1_cv", "m1_fit", "one_to_one"):
+            row = [r for r in m["rows"]
+                  if r["clips"] == "test" and r["predictor"] == predictor][0]
+            self.assertAlmostEqual(row["package"]["ivt"]["mAP"], 0.65,
+                                   places=12, msg=predictor)
 
     def test_the_routes_with_no_name_have_no_predicate_component(self):
         for predictor in ("presence", "fosae_any"):

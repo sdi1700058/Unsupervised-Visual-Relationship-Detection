@@ -33,8 +33,8 @@ from metrics import triplet_eval as te          # noqa: E402
 # The components of the package: i subject, v predicate, t object.
 COMPONENTS = ("ivt", "i", "v", "t", "iv", "it")
 COLUMN = {"ivt": 0, "i": 1, "v": 2, "t": 3, "iv": 4, "it": 5}
-ROUTES = ("ridge", "m1_cv", "m1_fit", "one_to_one", "fosae_any",
-          "presence")
+ROUTES = ("ridge", "m1_cv", "m1_fit", "one_to_one", "jaccard_1to1",
+          "fosae_any", "presence")
 PREDICTORS = ("perfect", "frequency") + ROUTES
 NAMELESS = ("fosae_any", "presence")   # predictors with no predicate name
 WITH_PREDICATE = ("ivt", "v", "iv")     # null in the JSON for NAMELESS

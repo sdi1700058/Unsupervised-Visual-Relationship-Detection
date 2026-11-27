@@ -66,7 +66,8 @@ LABELS = {"se": "SE", "kit": "KIT", "havid": "HAV", "vidvrd": "VRD"}
 # The ways to name the FOSAE relations. m1 is the many-to-one map (Johnson
 # 2007): m1_cv fits it on the train clips, m1_fit on the test clips.
 # fosae_names keeps the names pred_<p>. These strings are JSON keys.
-ROUTES = ("ridge", "m1_cv", "m1_fit", "one_to_one", "fosae_names")
+ROUTES = ("ridge", "m1_cv", "m1_fit", "one_to_one", "jaccard_1to1",
+          "fosae_names")
 PREDICTORS = ("perfect", "frequency") + ROUTES
 CLIPSETS = ("test", "testval")   # test clips, and test plus validation clips
 TOP_K = 10           # predicates of each pair in the frequency predictor
@@ -539,6 +540,30 @@ def one_to_one_assignment(counts, labels):
     return names, agreement
 
 
+def jaccard_assignment(counts, labels):
+    """`(names, agreement)`: the one-to-one map of the largest total Jaccard
+    index (the report of 15/09, Hungarian method). `agreement` holds the
+    Jaccard index of each match. A predicate with no partner, or with
+    Jaccard 0 to its partner, gets -1."""
+    from scipy.optimize import linear_sum_assignment
+    on = (np.asarray(counts) > 0).astype(np.float64)
+    labels = np.asarray(labels, dtype=np.float64)
+    together = on.T.dot(labels)
+    on_count = on.sum(axis=0)
+    label_count = labels.sum(axis=0)
+    union = on_count[:, None] + label_count[None, :] - together
+    jaccard = np.divide(together, union, out=np.zeros_like(together),
+                        where=union > 0)
+    names = np.full(on.shape[1], -1, dtype=int)
+    agreement = np.zeros(on.shape[1])
+    rows, cols = linear_sum_assignment(-jaccard)
+    for p, v in zip(rows, cols):
+        if jaccard[p, v] > 0:
+            names[p] = int(v)
+            agreement[p] = jaccard[p, v]
+    return names, agreement
+
+
 def probe_matrices(docs, export, clips, vocabulary):
     """`(X, Y, clip_of_row)` of the probe rows of `clips`, in clip order."""
     P, N = export["P"], export["N"]
@@ -578,6 +603,8 @@ def readout_scores(route, train, held, n_test, alpha=RIDGE_ALPHA):
         names, agreement = one_to_one(held[0][:n_test], held[1][:n_test])
     elif route == "one_to_one":
         names, agreement = one_to_one_assignment(train[0], train[1])
+    elif route == "jaccard_1to1":
+        names, agreement = jaccard_assignment(train[0], train[1])
     else:
         raise ValueError("unknown route %r" % (route,))
     scores, thresholds = one_to_one_scores(held[0], names, agreement, n_names)
@@ -1005,13 +1032,15 @@ def markdown_tables(out_dir):
 
 COLORS = {"perfect": "#52514e", "frequency": "#2a78d6", "ridge": "#eb6834",
           "m1_cv": "#1baf7a", "m1_fit": "#eda100", "one_to_one": "#e87ba4",
-          "fosae_names": "#4a3aa7"}
+          "jaccard_1to1": "#17a4b3", "fosae_names": "#4a3aa7"}
 MARKERS = {"perfect": "D", "frequency": "s", "ridge": "o", "m1_cv": "^",
-           "m1_fit": "v", "one_to_one": "P", "fosae_names": "X"}
+           "m1_fit": "v", "one_to_one": "P", "jaccard_1to1": "h",
+           "fosae_names": "X"}
 NAMES = {"perfect": "perfect, cut 200", "frequency": "frequency, no vision",
          "ridge": "probe, ridge readout", "m1_cv": "M-1, fit on train",
          "m1_fit": "M-1, fit on test clips",
          "one_to_one": "one-to-one, Hungarian",
+         "jaccard_1to1": "one-to-one, Jaccard (15/09)",
          "fosae_names": "FOSAE names pred_p"}
 
 
