@@ -7,11 +7,14 @@
 # Optional: PLANS, the plans folder of each dataset (default plans),
 # TABLES=0, which skips the triplet and ivt tables, and SOURCES_LIST, the
 # sources to check (default rep1 rep2 rep3 random, randomN for seed N).
+# Plan folders named gt_values* or gt_objects* are found on their own and go
+# into the table like the oracle plans: not checked, because they have no
+# decoder.
 #
 # For each dataset in OUT: planner/plan_check.py check on the plans of the
-# output and random sources, plan_check table with the oracle plans, and the
-# triplet and ivt tables. AMD Rome nodes, because the decoder output depends
-# on the CPU type for some rows.
+# output and random sources, plan_check table with the oracle and the
+# gt_values*/gt_objects* plans, and the triplet and ivt tables. AMD Rome
+# nodes, because the decoder output depends on the CPU type for some rows.
 #SBATCH --job-name=finish
 #SBATCH --partition=normal
 #SBATCH --constraint=CPU_GEN:RME
@@ -53,6 +56,14 @@ for dir in "${OUT}"/*/; do
     done
     oracle=("${dir}${PLANS}/oracle"/*/plans_*_test.json)
     [[ -f "${oracle[0]}" ]] && args+=("oracle=$(IFS=,; echo "${oracle[*]}")")
+    # gt_values*/gt_objects* plan folders have no decoder: go in unchecked,
+    # like oracle, under the folder name itself (gt_values, gt_values1, ...).
+    for gtdir in "${dir}${PLANS}"/gt_values*/ "${dir}${PLANS}"/gt_objects*/; do
+        [[ -d "${gtdir}" ]] || continue
+        token=$(basename "${gtdir}")
+        gtfiles=("${gtdir}"*/plans_*_test.json)
+        [[ -f "${gtfiles[0]}" ]] && args+=("${token}=$(IFS=,; echo "${gtfiles[*]}")")
+    done
     (( ${#args[@]} )) && .venv-local/bin/python -m planner.plan_check table \
         "${dir}${PLANS}/plan_table" "${args[@]}" || failed=$((failed + 1))
     [[ "${TABLES}" == 1 ]] || continue

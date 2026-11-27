@@ -22,7 +22,8 @@ import os
 
 import numpy as np
 
-from metrics.sources import clip_of, load_source, read_split, row_split
+from metrics.sources import GT_SOURCES, clip_of, load_oracle_source, \
+    load_source, read_split, row_split
 from planner import operators, sas, tasks
 from planner.pddl.planner import replay
 
@@ -67,11 +68,12 @@ def real_changes(z, task):
 def run(dataset, latents, frame_ids, split, docs, labels, labels_aa, setups,
         planners, out_dir, time_limit, memory_limit, per_rule=tasks.PER_RULE,
         seed=0, ks=tasks.KS, task_splits=("test",), rules=None,
-        task_file=None):
+        task_file=None, source="learned"):
     """Every task, setup and planner of one source. Returns the records.
 
     The tasks come from `task_file`, or else from the clips whose split is in
-    `task_splits`. `rules` keeps only the named rules.
+    `task_splits`. `rules` keeps only the named rules. Each record carries
+    `source` and `seed`, so that records of several sources can be told apart.
     """
     z = np.asarray(latents).astype(np.int8)
     if task_file:
@@ -109,7 +111,8 @@ def run(dataset, latents, frame_ids, split, docs, labels, labels_aa, setups,
                     key = str(len(records))
                     traces[key] = trace
                     records.append(dict(task, rule=name, setup=setup,
-                                        planner=planner, n_operators=len(ops),
+                                        planner=planner, source=source,
+                                        seed=seed, n_operators=len(ops),
                                         found=r["found"], reason=r["reason"],
                                         returncode=r["returncode"],
                                         seconds=r["seconds"],
@@ -121,7 +124,7 @@ def run(dataset, latents, frame_ids, split, docs, labels, labels_aa, setups,
                                             trace, train_states, train_steps),
                                         trace=key))
     return {"dataset": dataset, "task_splits": list(task_splits),
-            "task_file": task_file,
+            "task_file": task_file, "source": source, "seed": seed,
             "setups": list(setups),
             "planners": list(planners), "time_limit": time_limit,
             "memory_limit": memory_limit,
@@ -184,8 +187,9 @@ def main(argv=None):
     ap.add_argument("--truth", help="a truth folder instead of the default")
     ap.add_argument("--out", required=True)
     ap.add_argument("--source", default="learned",
-                    choices=("learned", "random", "R1", "R2", "oracle"))
-    ap.add_argument("--oracle", help="the oracle export, for --source oracle")
+                    choices=("learned", "random", "R1", "R2", "oracle") + GT_SOURCES)
+    ap.add_argument("--oracle", help="the oracle export, for --source oracle, "
+                    "gt_values or gt_objects")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--setups", nargs="+", default=list(operators.SETUPS))
     ap.add_argument("--planners", nargs="+", default=list(sas.PLANNERS))
@@ -200,6 +204,8 @@ def main(argv=None):
     if a.source == "oracle":
         src = dict(np.load(a.oracle))
         src["frame_ids"] = [str(f) for f in src["frame_ids"]]
+    elif a.source in GT_SOURCES:
+        src = load_oracle_source(a.oracle, a.source, a.seed)
     else:
         src = load_source(a.export, a.source, a.seed)
     frame_ids = [str(f) for f in src["frame_ids"]]
@@ -217,7 +223,7 @@ def main(argv=None):
                  labels_aa, a.setups, a.planners, a.out, a.time_limit,
                  a.memory_limit, per_rule=a.per_rule, seed=a.seed,
                  task_splits=("test",) if a.clips == "test" else ("test", "val"),
-                 rules=a.rules, task_file=a.tasks)
+                 rules=a.rules, task_file=a.tasks, source=a.source)
     stem = os.path.join(a.out, "plans_%s_%s%s_%s" % (
         a.dataset, a.source, "" if a.source in ("learned", "oracle")
         else "_seed%d" % a.seed, a.clips))

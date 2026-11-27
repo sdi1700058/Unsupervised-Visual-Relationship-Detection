@@ -8,9 +8,11 @@
 #
 # Sources: rep1, rep2, rep3, oracle, random (seed 0) by default, or the
 # list in SOURCES_LIST. randomN is the random source with seed N, and random
-# is seed 0. Task i takes source i / (number of rules) and rule
-# i % (number of rules). The array is 0 to (number of sources) x (number of
-# rules) - 1.
+# is seed 0. gt_valuesN and gt_objectsN are the two ground-truth random
+# sources with seed N (no N means seed 0): the same export, run and oracle
+# export as the oracle line, so these also have no decoder. Task i takes
+# source i / (number of rules) and rule i % (number of rules). The array is
+# 0 to (number of sources) x (number of rules) - 1.
 # Inputs: DS, OUT and RULES. Optional: PLANS (default plans_10m), SETUP
 # (default weakest_train), PLANNER (default blind), TIME_LIMIT (default 10m),
 # MEMORY_LIMIT (default 8G), SOURCES_LIST, PER_RULE, TASKS (a task file of planner/tasks.py,
@@ -52,6 +54,14 @@ case "${source}" in
     random*) seed="${source#random}"
              args+=(--export "${RUNS[0]}/planner_export.npz" --run "${RUNS[0]}"
                     --source random --seed "${seed:-0}") ;;
+    gt_values*) seed="${source#gt_values}"
+                args+=(--export "${RUNS[0]}/planner_export.npz" --run "${RUNS[0]}"
+                       --source gt_values --seed "${seed:-0}"
+                       --oracle "${OUT}/sources/oracle.npz") ;;
+    gt_objects*) seed="${source#gt_objects}"
+                 args+=(--export "${RUNS[0]}/planner_export.npz" --run "${RUNS[0]}"
+                        --source gt_objects --seed "${seed:-0}"
+                        --oracle "${OUT}/sources/oracle.npz") ;;
 esac
 echo "== ${DS} ${source} ${setup} ${planner} ${rule} $(date +%T)"
 .venv-local/bin/python planner/plan_eval.py "${args[@]}"
