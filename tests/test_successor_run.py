@@ -9,6 +9,7 @@ from unittest import mock
 
 import numpy as np
 
+from metrics import sources as src
 from metrics import successor as sp
 from metrics import successor_run as run
 
@@ -93,3 +94,94 @@ class SegmentTests(unittest.TestCase):
                "b/000002"]
         self.assertEqual(run._segments(ids),
                          ["a#0", "a#0", "a#1", "a#1", "b#0", "b#1"])
+
+
+class GTSourceInvarianceTests(unittest.TestCase):
+    def test_a_fixed_slot_order_for_every_clip_gives_the_same_scores(self):
+        """The design's invariance (notes/thesis/.../2026-11-07-random-
+        baselines-design.md section 2): one order for every clip changes no
+        successor score, because scoring sees only bit positions.
+
+        `np.random.RandomState` is a C extension type, so its method cannot
+        be mocked directly. The real class is wrapped instead, with
+        `permutation` always giving the same non-identity order.
+        """
+        real_random_state = np.random.RandomState
+
+        class _FixedPermutation(object):
+            def __init__(self, seed):
+                self._real = real_random_state(seed)
+
+            def permutation(self, n):
+                return np.array([1, 0, 2, 3])[:n]
+
+            def __getattr__(self, name):
+                return getattr(self._real, name)
+
+        z, f, lab, split = sp.hypercube(n_transitions=80, seed=2)
+        self.assertEqual(z.shape[1], 12)  # num_objs=4, vocab_size=1 pairs
+        with mock.patch("numpy.random.RandomState", _FixedPermutation):
+            z_perm, identity_clips = src.gt_objects(
+                z, f, num_objs=4, vocab_size=1, seed=7)
+        self.assertEqual(identity_clips, 0)
+        oracle_rows = run._rows("oracle", 1, z, f, lab, split, sp.UNITS,
+                                sp.RULES, False)
+        gt_rows = run._rows("gt_objects", 0, z_perm, f, lab, split, sp.UNITS,
+                            sp.RULES, False)
+        for o, g in zip(oracle_rows, gt_rows):
+            self.assertEqual(o["result"]["model"]["bit_error"]["micro"],
+                             g["result"]["model"]["bit_error"]["micro"])
+            self.assertEqual(o["result"]["model"]["exact"]["micro"],
+                             g["result"]["model"]["exact"]["micro"])
+
+
+class RunWithOracleTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        z, f, lab, split = sp.hypercube(n_transitions=120, seed=4)
+        self.labels = lab
+        self.export = os.path.join(self.root, "export.npz")
+        np.savez(self.export, latents=z, frame_ids=np.array(f),
+                 bindings=np.zeros((len(z), 4, 2), dtype=np.int32))
+        self.run_dir = os.path.join(self.root, "run")
+        os.makedirs(self.run_dir)
+        clips = sorted(set(x.rsplit("/", 1)[0] for x in f))
+        cut = int(0.7 * len(clips))
+        info = {"clips": {"train": cut, "val": 0, "test": len(clips) - cut},
+                "test_clips": clips[cut:], "val_clips": []}
+        with open(os.path.join(self.run_dir, "loaded_videos.json"), "w") as fh:
+            json.dump({"video_ids": clips, "split_info": info}, fh)
+        self.oracle = os.path.join(self.root, "oracle.npz")
+        boxes = np.ones((len(z), 4, 4), dtype=np.float32)
+        np.savez(self.oracle, latents=z, gt_boxes=boxes, decoded_boxes=boxes,
+                 frame_ids=np.array(f), predicates=np.array(["p0"]),
+                 num_objs=4)
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def test_run_with_oracle_adds_gt_values_and_gt_objects_rows(self):
+        res = run.run("se", [(self.export, self.run_dir)], oracle=self.oracle,
+                      seeds=(0, 1, 2, 3, 4), labels=self.labels)
+        kinds = sorted(set(r["source"] for r in res["rows"]))
+        self.assertEqual(kinds, ["R1", "R2", "gt_objects", "gt_values",
+                                 "hypercube", "learned", "oracle", "random"])
+        for source in src.GT_SOURCES:
+            seeds = sorted(set(r["repeat_or_seed"] for r in res["rows"]
+                               if r["source"] == source))
+            self.assertEqual(seeds, [0, 1, 2, 3, 4])
+        self.assertIn("gt_values", res["summary"])
+        self.assertIn("gt_objects", res["summary"])
+
+
+class BeatsNoChangeTests(unittest.TestCase):
+    def test_true_when_the_mean_bit_error_is_lower_than_the_floor(self):
+        self.assertTrue(run.beats_no_change({"mean": 0.1}, {"mean": 0.3}))
+
+    def test_false_when_the_mean_bit_error_is_not_lower(self):
+        self.assertFalse(run.beats_no_change({"mean": 0.3}, {"mean": 0.1}))
+        self.assertFalse(run.beats_no_change({"mean": 0.1}, {"mean": 0.1}))
+
+    def test_false_when_either_side_is_missing(self):
+        self.assertFalse(run.beats_no_change(None, {"mean": 0.1}))
+        self.assertFalse(run.beats_no_change({"mean": 0.1}, None))

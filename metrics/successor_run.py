@@ -20,8 +20,8 @@ import numpy as np
 from metrics import successor as sp
 from metrics.action_labels import labels_for
 from metrics.liveness import distinct_latents
-from metrics.sources import SEEDS, clip_of, frame_of, load_source, \
-    read_split, row_split
+from metrics.sources import GT_SOURCES, SEEDS, clip_of, frame_of, \
+    load_oracle_source, load_source, read_split, row_split
 
 # random: uniform bits. R1: bits at the learned rate. R2: rows shuffled per clip.
 RANDOM_SOURCES = ("random", "R1", "R2")
@@ -87,17 +87,39 @@ def _range(rows, source, unit, rule, key):
     return {"lowest": min(vals), "mean": float(np.mean(vals)), "highest": max(vals)}
 
 
+def _no_change_range(rows, source, unit, rule):
+    """Like `_range`, but the mean bit error of the no-change floor."""
+    vals = [r["result"]["no_change"]["bit_error"]["micro"] for r in rows
+            if r["source"] == source and r["unit"] == unit
+            and r["rule"] == rule and r["result"]["no_change"] is not None]
+    if not vals:
+        return None
+    return {"lowest": min(vals), "mean": float(np.mean(vals)), "highest": max(vals)}
+
+
+def beats_no_change(bit_error_range, floor_range):
+    """True when the mean bit error of `bit_error_range` is lower than the
+    mean of its own no-change floor `floor_range`. Either `None` gives False."""
+    if bit_error_range is None or floor_range is None:
+        return False
+    return bit_error_range["mean"] < floor_range["mean"]
+
+
 def _summary(rows, units, rules):
-    """`{source: {unit: {rule: {key: range}}}}` for the learned and random sources."""
+    """`{source: {unit: {rule: {key: range}}}}` for the learned and random
+    sources, and the two ground-truth random sources when present."""
     out = {}
-    for source in ("learned",) + RANDOM_SOURCES:
+    for source in ("learned",) + RANDOM_SOURCES + GT_SOURCES:
         out[source] = {}
         for unit in units:
             out[source][unit] = {}
             for rule in rules:
-                out[source][unit][rule] = dict(
+                entry = dict(
                     (key, _range(rows, source, unit, rule, key))
                     for key in ("bit_error", "exact", "hits1"))
+                entry["beats_no_change"] = beats_no_change(
+                    entry["bit_error"], _no_change_range(rows, source, unit, rule))
+                out[source][unit][rule] = entry
     return out
 
 
@@ -131,6 +153,11 @@ def run(dataset, pairs, oracle=None, units=sp.UNITS, rules=sp.RULES,
             raise ValueError("the oracle rows differ from the first export")
         rows += _rows("oracle", 1, o["latents"], frame_ids, labels, split,
                       units, rules, det)
+        for source in GT_SOURCES:
+            for seed in seeds:
+                s = load_oracle_source(oracle, source, seed)
+                rows += _rows(source, seed, s["latents"], frame_ids, labels,
+                              split, units, rules, False)
     for source in RANDOM_SOURCES:
         for seed in seeds:
             s = load_source(pairs[0][0], source, seed)
