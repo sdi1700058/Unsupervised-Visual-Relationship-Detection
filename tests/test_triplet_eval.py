@@ -533,12 +533,18 @@ class TestJaccardAssignment(unittest.TestCase):
 
     def test_the_jaccard_map_differs_from_the_count_map(self):
         # 8 rows, two predicates (the columns of X) and two true names, "in"
-        # and "on" (the columns of Y). The raw count of predicate 0 is
-        # higher with "on" (4 against 1 for "in"), so the count map pairs
-        # predicate 0 with "on". Predicate 0 is on in 7 of the 8 rows, so
-        # its Jaccard index with "on" is only 4 / (7 + 4 - 4) = 4 / 7, below
-        # its Jaccard index of 1 / 2... the exact fractions below are the
-        # hand check.
+        # and "on" (the columns of Y). The raw count favours predicate 0
+        # with "on" (4 rows against 1 for "in"), so the count map pairs
+        # predicate 0 with "on" and predicate 1 with "in".
+        #
+        # The Jaccard index swaps the pairing. Predicate 0 is on in 7 of
+        # the 8 rows: its Jaccard index is 1 / 8 with "in" and 4 / 7 with
+        # "on". Predicate 1 is on in 3 rows: its Jaccard index is 1 / 4
+        # with "in" and 3 / 4 with "on". The pair (predicate 0, "in") and
+        # (predicate 1, "on") totals 1 / 8 + 3 / 4 = 0.875, above 4 / 7 +
+        # 1 / 4 = 0.821 for the swap. So the Jaccard map names predicate 0
+        # "in" and predicate 1 "on": predicate 1's near-perfect fit for
+        # "on" outweighs predicate 0's own closer raw fit for it.
         X = np.array([[1, 1], [1, 0], [1, 0], [1, 0], [1, 1], [1, 0],
                      [1, 1], [0, 0]])
         Y = np.array([[0, 1], [0, 0], [0, 1], [0, 0], [1, 1], [0, 0],
