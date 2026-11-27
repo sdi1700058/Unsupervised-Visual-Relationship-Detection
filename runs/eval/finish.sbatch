@@ -41,6 +41,10 @@ for dir in "${OUT}"/*/; do
     args=()
     read -r -a CHECK <<< "${SOURCES_LIST:-rep1 rep2 rep3 random}"
     for source in "${CHECK[@]}"; do
+        # gt_values*/gt_objects* have no decoder: the block after this loop
+        # finds and adds them unchecked. ${source#rep} is not a number for
+        # them, which would pick RUNS[-1] below instead of skipping.
+        case "${source}" in gt_values*|gt_objects*) continue ;; esac
         if [[ "${source}" == random* ]]; then run="${RUNS[0]}"; else run="${RUNS[$((${source#rep} - 1))]}"; fi
         checked=()
         for plans in "${dir}${PLANS}/${source}"/*/plans_*_test.json; do
