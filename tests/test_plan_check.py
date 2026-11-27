@@ -86,6 +86,188 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(ceiling["truth"], 0.5)
         self.assertEqual(ceiling["decoded"], 1.0)
 
+    def test_a_found_plan_gets_a_steps_result(self):
+        """The fixture windows span two rows, row i to row i + 1, so they
+        hold no intermediate frame. `steps` is still written, with None
+        values and a count of 0."""
+        no_steps = {"mse": None, "iou": None, "baseline_mse": None,
+                    "ratio": None, "count": 0, "object_frames": 0,
+                    "per_frame_mse": [], "per_frame_iou": [],
+                    "resample_free": None}
+        self.assertEqual(self.records[0]["steps"], no_steps)
+        self.assertEqual(self.records[1]["steps"], no_steps)
+
+    def test_a_plan_not_found_gets_no_steps_result(self):
+        self.assertIsNone(self.records[2]["steps"])
+
+    def test_summary_aggregates_steps(self):
+        rows = pc.summary({"s": self.result})
+        row = rows[0]
+        self.assertEqual(row["steps"],
+                         {"median_mse": None, "mean_mse": None,
+                          "median_ratio": None, "mean_iou": None,
+                          "n_plans": 0, "n_ratio": 0})
+
+
+class StepsIntegrationTests(unittest.TestCase):
+    """`check()` on a window wide enough to hold one intermediate frame."""
+
+    def setUp(self):
+        self.export, self.split = toy_export()
+        # Clip "b" has rows 7, 8, 9 (xs 10, 20, 120). A window from row 7 to
+        # row 9 has row 8 as its one intermediate frame.
+        self.traces = {"0": np.array([[0, 0], [1, 0], [1, 0]], dtype=np.int8)}
+        plans = {"records": [record("0", True, row_i=7, row_j=9,
+                                    plan_length=2)]}
+        self.result = pc.check(plans, self.traces, self.export, self.split,
+                               fake_decode)
+        self.steps = self.result["records"][0]["steps"]
+
+    def test_the_box_error_matches_the_hand_computation(self):
+        # Plan interior decodes to box(10). The real middle row of clip "b"
+        # (t=1) is box(20). Squared error on both x sides: 100 + 100 = 200.
+        self.assertAlmostEqual(self.steps["mse"], 200.0)
+        self.assertEqual(self.steps["count"], 1)
+        self.assertEqual(self.steps["object_frames"], 1)
+        self.assertIs(self.steps["resample_free"], True)
+        self.assertEqual(self.steps["per_frame_mse"], [200.0])
+
+    def test_the_baseline_is_the_linear_interpolation_of_the_real_endpoints(self):
+        # Real endpoints box(10) and box(120) interpolate to box(65) at the
+        # one intermediate step. Error against the real box(20) middle row:
+        # dx=45 on both sides -> 2025 + 2025 = 4050.
+        self.assertAlmostEqual(self.steps["baseline_mse"], 4050.0)
+        self.assertAlmostEqual(self.steps["ratio"], 200.0 / 4050.0)
+
+    def test_summary_of_the_one_plan_matches_its_own_steps_result(self):
+        rows = pc.summary({"s": self.result})
+        row = rows[0]["steps"]
+        self.assertEqual(row["median_mse"], self.steps["mse"])
+        self.assertEqual(row["mean_mse"], self.steps["mse"])
+        self.assertEqual(row["median_ratio"], self.steps["ratio"])
+        self.assertEqual(row["mean_iou"], self.steps["iou"])
+        self.assertEqual((row["n_plans"], row["n_ratio"]), (1, 1))
+
+
+class StepErrorsTests(unittest.TestCase):
+    """Tests of `plan_check.step_errors` against a toy plan and window."""
+
+    def test_equal_boxes_give_zero_mse_and_full_iou(self):
+        real = np.array([[box(0.0)], [box(10.0)], [box(20.0)], [box(30.0)]])
+        got = pc.step_errors(real, real)
+        self.assertEqual(got["mse"], 0.0)
+        self.assertEqual(got["iou"], 1.0)
+        self.assertEqual(got["count"], 2)
+
+    def test_a_2px_shift_in_x_gives_the_hand_computed_mse(self):
+        """One intermediate frame, no resampling needed. The shift of 2 px
+        in x moves both x sides of the box. The squared error of the one
+        scored object-frame is 2**2 + 2**2 = 8."""
+        real = np.array([[box(0.0)], [box(10.0)], [box(20.0)]])
+        plan = np.array([[box(0.0)], [box(12.0)], [box(20.0)]])
+        got = pc.step_errors(plan, real)
+        self.assertEqual(got["mse"], 8.0)
+        self.assertEqual(got["count"], 1)
+
+    def test_one_interior_state_resamples_to_three_real_frames(self):
+        """A plan with one interior state against a window with three
+        intermediate frames repeats that one state three times, as
+        `extract_intermediate_states` resamples by nearest index. The box
+        error is then the mean of the three hand-computed squared errors."""
+        real = np.array([[box(0.0)], [box(0.0)], [box(10.0)], [box(20.0)],
+                         [box(100.0)]])
+        plan = np.array([[box(0.0)], [box(5.0)], [box(100.0)]])
+        got = pc.step_errors(plan, real)
+        # box(5) vs box(0): dx=5 on both sides -> 25+25=50
+        # box(5) vs box(10): dx=-5 on both sides -> 25+25=50
+        # box(5) vs box(20): dx=-15 on both sides -> 225+225=450
+        self.assertAlmostEqual(got["mse"], (50.0 + 50.0 + 450.0) / 3.0)
+        self.assertEqual(got["count"], 3)
+
+    def test_swapped_slots_give_the_same_error_as_unswapped(self):
+        """The slots are matched once by the Hungarian assignment of
+        `plan_score.match_slots`. The order the decoder hands back the
+        slots in does not change the score."""
+        real = np.array([[box(0.0), box(100.0)],
+                         [box(10.0), box(110.0)],
+                         [box(20.0), box(120.0)]])
+        unswapped = np.array([[box(0.0), box(100.0)],
+                              [box(12.0), box(112.0)],
+                              [box(20.0), box(120.0)]])
+        swapped = np.array([[box(100.0), box(0.0)],
+                            [box(112.0), box(12.0)],
+                            [box(120.0), box(20.0)]])
+        a = pc.step_errors(unswapped, real)
+        b = pc.step_errors(swapped, real)
+        self.assertEqual(a["mse"], b["mse"])
+        self.assertEqual(a["iou"], b["iou"])
+        self.assertEqual(a["mse"], 8.0)
+
+    def test_a_plan_of_length_one_resamples_its_start_state_to_show_the_jump(self):
+        """A plan of length 1 has no interior state of its own. Against a
+        window with an intermediate frame, `extract_intermediate_states`
+        repeats the start state there instead of giving up. The error this
+        gives shows that the plan missed the real motion, rather than
+        hiding the fact."""
+        real = np.array([[box(0.0)], [box(10.0)], [box(100.0)]])
+        plan = np.array([[box(0.0)], [box(100.0)]])  # start and goal only
+        got = pc.step_errors(plan, real)
+        # Resampled prediction is box(0) (the start, repeated). Real middle
+        # is box(10): dx=10 on both sides -> 100 + 100 = 200.
+        self.assertEqual(got["mse"], 200.0)
+        self.assertEqual(got["iou"], 0.0)
+        # Baseline: box(0) and box(100) interpolate to box(50) at the one
+        # step. Against the real box(10): dx=40 on both sides -> 3200.
+        self.assertAlmostEqual(got["baseline_mse"], 3200.0)
+        self.assertAlmostEqual(got["ratio"], 200.0 / 3200.0)
+        self.assertEqual(got["count"], 1)
+        self.assertEqual(got["object_frames"], 1)
+        self.assertIs(got["resample_free"], False)
+
+    def test_a_window_with_no_intermediate_frame_gives_none(self):
+        real = np.array([[box(0.0)], [box(10.0)]])  # start and goal only
+        plan = np.array([[box(0.0)], [box(5.0)], [box(10.0)]])
+        got = pc.step_errors(plan, real)
+        self.assertEqual(got, {"mse": None, "iou": None, "baseline_mse": None,
+                               "ratio": None, "count": 0, "object_frames": 0,
+                               "per_frame_mse": [], "per_frame_iou": [],
+                               "resample_free": None})
+
+    def test_an_object_missing_at_the_start_is_excluded_even_if_present_mid(self):
+        """`plan_score.score_window` takes the real start and goal boxes as
+        `endpoints`, and drops an object missing at either one from every
+        frame of the window. A wrong guess for that object then does not
+        enter the mean, even where its true box is present."""
+        zero = [0.0, 0.0, 0.0, 0.0]
+        real = np.array([[box(0.0), zero],
+                         [box(10.0), box(500.0)],
+                         [box(20.0), box(520.0)]])
+        plan = np.array([[box(0.0), zero],
+                         [box(10.0), box(999.0)],
+                         [box(20.0), box(520.0)]])
+        got = pc.step_errors(plan, real)
+        self.assertEqual(got["mse"], 0.0)
+        self.assertEqual(got["iou"], 1.0)
+        self.assertEqual(got["object_frames"], 1)
+        self.assertIs(got["resample_free"], True)
+
+    def test_two_interior_states_resample_to_three_frames_by_round_half_even(self):
+        """`extract_intermediate_states` picks the nearest index with
+        `np.round`, which rounds 0.5 down to 0. Two interior states against
+        three intermediate frames therefore give the order [0, 0, 1], not
+        an even spread."""
+        real = np.array([[box(0.0)], [box(0.0)], [box(10.0)], [box(60.0)],
+                         [box(100.0)]])
+        plan = np.array([[box(-1.0)], [box(5.0)], [box(50.0)], [box(101.0)]])
+        got = pc.step_errors(plan, real)
+        # Resampled order is [box(5), box(5), box(50)].
+        # box(5) vs box(0): dx=5 -> 25+25=50
+        # box(5) vs box(10): dx=-5 -> 25+25=50
+        # box(50) vs box(60): dx=-10 -> 100+100=200
+        self.assertAlmostEqual(got["mse"], (50.0 + 50.0 + 200.0) / 3.0)
+        self.assertEqual(got["count"], 3)
+        self.assertIs(got["resample_free"], False)
+
 
 class BoundTests(unittest.TestCase):
     def test_the_bound_is_the_largest_train_step(self):
