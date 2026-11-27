@@ -7,6 +7,7 @@ import unittest
 
 import numpy as np
 
+from metrics import sources
 from planner import plan_eval as pe
 from planner.pddl.planner import find_fast_downward
 
@@ -97,6 +98,30 @@ class RunTests(unittest.TestCase):
                  real_changes=1, memorisation={"states": None}, search_seconds=None, cost=None)]}
         self.assertIn("0 of 2 solved, 1 start is goal, mean search time None s, "
                       "mean plan cost None.", pe.table(res))
+
+    def test_gt_values_and_gt_objects_load_and_run(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            f = ["a/%06d" % t for t in range(6)] + ["b/%06d" % t for t in range(6)]
+            z = np.array([[0, 0], [1, 0], [1, 1], [0, 1], [0, 0], [1, 0]] * 2,
+                         dtype=np.int8)
+            split = np.array(["train"] * 6 + ["test"] * 6)
+            docs = {"a": {}, "b": {}}
+            oracle_path = os.path.join(tmp, "oracle.npz")
+            boxes = np.ones((12, 2, 4), dtype=np.float32)
+            np.savez(oracle_path, latents=z, gt_boxes=boxes, decoded_boxes=boxes,
+                    frame_ids=np.array(f), predicates=np.array(["p0"]), num_objs=2)
+            for source in sources.GT_SOURCES:
+                loaded = sources.load_oracle_source(oracle_path, source, seed=3)
+                res = pe.run("vidvrd", loaded["latents"], f, split, docs, None,
+                             None, ("weakest_train",), ("blind",), tmp, "60s",
+                             "2G", per_rule=2, seed=3, ks=(2,), source=source)
+                self.assertTrue(res["records"])
+                for r in res["records"]:
+                    self.assertEqual(r["source"], source)
+                    self.assertEqual(r["seed"], 3)
+        finally:
+            shutil.rmtree(tmp)
 
     def test_rules_keep_only_the_named_rules(self):
         tmp = tempfile.mkdtemp()
