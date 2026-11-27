@@ -152,6 +152,17 @@ class GTValuesTests(unittest.TestCase):
 
 
 class GTObjectsTests(unittest.TestCase):
+    def test_a_width_that_does_not_match_the_pairs_and_vocabulary_stops(self):
+        # num_objs=3 gives 6 pairs. vocab_size=2 wants width 12, not 7 or 14.
+        # A width below 12 can break inside a numpy broadcast by accident, so
+        # this also checks a width above 12, where the extra columns of
+        # `colperm` stay uninitialised and give an undefined index.
+        for width in (7, 14):
+            latents = np.zeros((2, width), dtype=np.int8)
+            with self.assertRaises(ValueError):
+                src.gt_objects(latents, ["a/000000", "a/000001"], num_objs=3,
+                               vocab_size=2, seed=0)
+
     def test_every_fact_moves_with_the_pi_of_its_clip(self):
         # Pairs of num_objs=3, subject major, self-pairs excluded:
         # (0,1)=0 (0,2)=1 (1,0)=2 (1,2)=3 (2,0)=4 (2,1)=5. vocab_size=2, so

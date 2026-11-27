@@ -142,6 +142,11 @@ def gt_objects(latents, frame_ids, num_objs, vocab_size, seed, filled=None):
         filled = np.asarray(filled, dtype=bool)
 
     pairs = _slot_pairs(num_objs)
+    if width != len(pairs) * vocab_size:
+        raise ValueError(
+            "latents has width %d, not %d slots x %d pairs x %d predicates "
+            "= %d" % (width, num_objs, len(pairs), vocab_size,
+                     len(pairs) * vocab_size))
     pair_index = dict((p, i) for i, p in enumerate(pairs))
 
     rows_of_clip = collections.OrderedDict()
