@@ -568,6 +568,129 @@ class TestJaccardAssignment(unittest.TestCase):
         self.assertEqual(agreement.tolist(), [0.0])
 
 
+# the fact predictor (interface C2)
+
+def _fact_export(root, clips, n_frames=10, num_objs=3, vocab=("on",),
+                 bit=1, on_frames=range(2, 6)):
+    """A fact-space export, the layout of `planner/oracle_source.py`: one
+    bit for each frame, ordered slot pair and predicate. Slot 0 is the
+    subject, slot 1 the object, as `track_of_slot` gives `_doc`."""
+    from planner.relation_oracle import _pair_index
+    pairs = _pair_index(num_objs)
+    width = len(pairs) * len(vocab)
+    latents = np.zeros((n_frames, width), dtype=np.int8)
+    col = pairs[(0, 1)] * len(vocab)
+    for t in on_frames:
+        latents[t, col] = bit
+    ids, lat = [], []
+    for clip in clips:
+        ids += ["%s/%06d" % (clip, t) for t in range(n_frames)]
+        lat.append(latents)
+    path = os.path.join(root, "fact.npz")
+    np.savez(path, latents=np.vstack(lat),
+             frame_ids=np.array(ids), predicates=np.array(vocab),
+             num_objs=num_objs)
+    return path
+
+
+class TestFactRows(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def test_read_fact_export_cuts_the_rows_into_clips(self):
+        path = _fact_export(self.tmp, ["a", "b"])
+        export = te.read_fact_export(path)
+        self.assertEqual(export["vocabulary"], ["on"])
+        self.assertEqual(export["num_objs"], 3)
+        self.assertEqual(sorted(export["clips"]), ["a", "b"])
+        self.assertEqual(export["clips"]["a"]["frames"].tolist(),
+                         list(range(10)))
+        self.assertEqual(export["clips"]["a"]["latents"][:, 0].tolist(),
+                         [0, 0, 1, 1, 1, 1, 0, 0, 0, 0])
+
+    def test_fact_rows_follow_the_rule_of_probe_rows(self):
+        path = _fact_export(self.tmp, ["a"])
+        export = te.read_fact_export(path)
+        keys, scores = te.fact_rows(_doc("a"), export["clips"]["a"],
+                                    export["vocabulary"],
+                                    export["num_objs"])
+        self.assertEqual(len(keys), 20)   # 10 frames, 2 ordered pairs
+        self.assertEqual(keys[0], (0, 0, 1))
+        self.assertEqual(keys[1], (0, 1, 0))
+        on = [k for k, s in zip(keys, scores) if s[0] == 1.0]
+        self.assertEqual(on, [(t, 0, 1) for t in range(2, 6)])
+
+
+@NEED_OFFICIAL
+class TestFactPredictor(unittest.TestCase):
+    """Section 4 of the random-baselines design: predicate v is on at a row
+    when its bit is 1, score 1.0, threshold 0.5."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.evaluate = staticmethod(te.load_evaluator(te.OFFICIAL))
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def test_the_fact_predictor_gives_map_one_on_a_known_clip(self):
+        doc = _doc("a")
+        path = _fact_export(self.tmp, ["a"])
+        export = te.read_fact_export(path)
+        pred = te.fact_predictions({"a": doc}, export, ["a"])
+        gt = {"a": te.relation_instances(doc)}
+        got = te.score(self.evaluate, gt, pred, top_returns=200)
+        self.assertEqual(got["mAP"], 1.0)
+
+    def test_every_bit_flipped_to_zero_makes_no_prediction_and_map_zero(
+            self):
+        doc = _doc("a")
+        path = _fact_export(self.tmp, ["a"], bit=0)
+        export = te.read_fact_export(path)
+        pred = te.fact_predictions({"a": doc}, export, ["a"])
+        self.assertEqual(pred["a"], [])
+        gt = {"a": te.relation_instances(doc)}
+        got = te.score(self.evaluate, gt, pred, top_returns=200)
+        self.assertEqual(got["mAP"], 0.0)
+
+
+@NEED_BOTH
+class TestFactExportCLI(unittest.TestCase):
+    """`--fact-export` (with `--run`) adds the `fact` and `fact_check` keys
+    to the metrics file, beside the unchanged predictor rows."""
+
+    def test_fact_export_writes_the_fact_and_fact_check_keys(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        spec = _toy_rung(tmp)
+        out = os.path.join(tmp, "out")
+        path = _fact_export(tmp, ["s1", "v1"])
+        metrics = te.run_dataset(spec, out, te.pinned_evaluator(te.OFFICIAL),
+                                 fact_export_path=path)
+        for key in ("fact", "fact_check"):
+            self.assertIn(key, metrics)
+            self.assertIn("test", metrics[key])
+            self.assertIn("testval", metrics[key])
+            self.assertEqual(metrics[key]["test"]["official"]["mAP"], 1.0)
+        with open(os.path.join(out, "metrics_se.json")) as f:
+            m = json.load(f)
+        self.assertIn("fact", m)
+        self.assertIn("fact_check", m)
+        # the old routes keep their values
+        self.assertEqual(te._row(metrics, "test", "perfect")
+                         ["official"]["mAP"], 1.0)
+
+    def test_fact_export_without_run_is_refused_on_the_command_line(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        with self.assertRaises(SystemExit):
+            te.main(["--dataset", "se", "--out", tmp,
+                    "--fact-export", os.path.join(tmp, "fact.npz")])
+
+
 class TestDatasetSpec(unittest.TestCase):
 
     def test_an_export_and_a_run_give_the_split_of_the_run(self):

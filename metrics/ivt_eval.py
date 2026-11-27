@@ -350,10 +350,54 @@ def probe_scores(doc, frames, keys, scores, vocabulary, column, floor):
     return out
 
 
+# the fact predictor (interface C2)
+
+def fact_pair_scores(docs, fact_export, clips, vocabulary, column,
+                     floor=0.0):
+    """`{clip: scores}` of the class table, from the fact rows of
+    `te.fact_rows`: the same mapping as `probe_scores`, with the fact
+    predictor's own vocabulary and a floor of 0.0."""
+    out = {}
+    for clip in clips:
+        doc = docs[clip]
+        frames = fe.clip_frames(doc, fact_export["clips"][clip])
+        keys, scores = te.fact_rows(doc, fact_export["clips"][clip],
+                                    fact_export["vocabulary"],
+                                    fact_export["num_objs"])
+        out[clip] = probe_scores(doc, frames, keys, scores, vocabulary,
+                                 column, floor)
+    return out
+
+
+def fact_pair_block(docs, truth, split, classes, table, column,
+                    fact_export):
+    """`{"test", "testval"}` package and own pair AP of the fact predictor
+    on `fact_export`, the layout of `te.read_fact_export`, per-clip and
+    pooled."""
+    held = split["test"] + split["val"]
+    scores = fact_pair_scores(docs, fact_export, held,
+                              fact_export["vocabulary"], column)
+    aps = dict((c, clip_component_aps(truth[c], scores[c], table))
+               for c in held)
+    out = {}
+    for clipset in fe.CLIPSETS:
+        clips = fe.members(split, clipset)
+        pairs = [(truth[c], scores[c]) for c in clips]
+        out[clipset] = {
+            "package": package_scores(pairs, table),
+            "own": mean_aps([aps[c] for c in clips]),
+            "pooled": {"package": package_pooled_scores(pairs, table),
+                      "own": pooled_aps(pairs, table)}}
+    return out
+
+
 # the run
 
-def run_dataset(spec, out_dir):
-    """Score the six predictors on one rung and write `ivt_<name>.json`."""
+def run_dataset(spec, out_dir, fact_export=None):
+    """Score the six predictors on one rung and write `ivt_<name>.json`.
+    `fact_export`, a path in the layout of `te.read_fact_export`, adds the
+    `fact` key, pair AP from the fact rows; `fact_check` scores the
+    unchanged oracle of `spec["truth"]` by the same predictor."""
     import ivtmetrics
     import sklearn
     rung = fe.load_rung(spec)
@@ -438,6 +482,17 @@ def run_dataset(spec, out_dir):
         "agree": all(r["agree"] and r["pooled"]["agree"] for r in rows_out),
         "rows": rows_out,
     }
+    if fact_export:
+        from planner import oracle_source
+        metrics["fact"] = fact_pair_block(
+            docs, truth, split, classes, table, column,
+            te.read_fact_export(fact_export))
+        check_path = os.path.join(out_dir, "oracle_check_%s.npz" % name)
+        oracle_source.build(spec["truth"], spec["export"], check_path,
+                            num_objs=rung["export"]["N"])
+        metrics["fact_check"] = fact_pair_block(
+            docs, truth, split, classes, table, column,
+            te.read_fact_export(check_path))
     if not os.path.isdir(out_dir):
         os.makedirs(out_dir)
     with open(os.path.join(out_dir, "ivt_%s.json" % name), "w") as f:
@@ -488,15 +543,20 @@ def main(argv=None):
     ap.add_argument("--export", help="a learned export; needs --run")
     ap.add_argument("--run", help="the training run folder of --export")
     ap.add_argument("--truth", help="a truth folder instead of the default")
+    ap.add_argument("--fact-export",
+                    help="a fact-space export, the layout of "
+                    "te.read_fact_export; needs --run")
     args = ap.parse_args(argv)
     if args.tables:
         print(markdown_table(args.out))
         return 0
     if not args.dataset:
         ap.error("--dataset is necessary to score a rung")
+    if args.fact_export and not args.run:
+        ap.error("--fact-export needs --run")
     spec = te.dataset_spec(args.dataset, export=args.export, run=args.run,
                            truth=args.truth)
-    metrics = run_dataset(spec, args.out)
+    metrics = run_dataset(spec, args.out, fact_export=args.fact_export)
     for r in metrics["rows"]:
         print("%-4s %-8s %-10s %s  diff %.1e" % (
             te.LABELS[args.dataset], r["clips"], r["predictor"],

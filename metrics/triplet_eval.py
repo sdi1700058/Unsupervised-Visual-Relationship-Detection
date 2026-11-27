@@ -700,6 +700,88 @@ def probe_predictions(docs, export, split, vocabulary, route,
     return predictions, diagnostics
 
 
+# the fact predictor (interface C2)
+
+def read_fact_export(path):
+    """`{"vocabulary", "num_objs", "clips"}` of one fact-space export: the
+    layout of `planner/oracle_source.py` (`oracle_rows`), one bit for each
+    frame, ordered slot pair and predicate. `clips[c]` holds `frames` and
+    the rows of `latents`, in frame order."""
+    z = np.load(path)
+    rows = defaultdict(list)
+    for row, fid in enumerate(z["frame_ids"]):
+        clip, frame = str(fid).rsplit("/", 1)
+        rows[clip].append((int(frame), row))
+    latents = z["latents"]
+    clips = {}
+    for clip, pairs in rows.items():
+        pairs.sort()
+        index = np.array([r for _, r in pairs], dtype=int)
+        clips[clip] = {"frames": np.array([t for t, _ in pairs], dtype=int),
+                       "latents": latents[index]}
+    return {"vocabulary": [str(p) for p in z["predicates"]],
+            "num_objs": int(z["num_objs"]), "clips": clips}
+
+
+def fact_rows(doc, clip, vocab, num_objs):
+    """`(keys, scores)`: the fact rows of one clip, the rule of
+    `probe_rows`. `scores[i, v]` is 1.0 when predicate `v` holds on the
+    ordered slot pair of row `i`, else 0.0."""
+    from planner.relation_oracle import _pair_index
+    track = track_of_slot(doc, num_objs)
+    frames = _boxes_per_frame(doc)
+    pairs = _pair_index(num_objs)
+    keys, bits = [], []
+    for i, t in enumerate(clip["frames"]):
+        t = int(t)
+        if t >= len(frames):
+            continue
+        row = clip["latents"][i]
+        for sa in sorted(track):
+            for sb in sorted(track):
+                if sa == sb:
+                    continue
+                if track[sa] not in frames[t] or track[sb] not in frames[t]:
+                    continue
+                keys.append((t, track[sa], track[sb]))
+                lo = pairs[(sa, sb)] * len(vocab)
+                bits.append(row[lo:lo + len(vocab)])
+    scores = np.array(bits, dtype=np.float64).reshape(len(keys), len(vocab))
+    return keys, scores
+
+
+def fact_predictions(docs, export, clips, max_per_video=TOP_RETURNS):
+    """`{clip: predictions}` of the fact predictor (random-baselines design
+    section 4): predicate v is on at a row when its bit is 1, score 1.0,
+    threshold 0.5."""
+    vocab, num_objs = export["vocabulary"], export["num_objs"]
+    thresholds = np.full(len(vocab), 0.5)
+    out = {}
+    for clip in clips:
+        keys, scores = fact_rows(docs[clip], export["clips"][clip], vocab,
+                                 num_objs)
+        out[clip] = frames_to_instances(docs[clip], keys, scores,
+                                        thresholds, vocab, max_per_video)
+    return out
+
+
+def fact_block(docs, truth, split, evaluate, export):
+    """`{"test", "testval"}` official score of the fact predictor on
+    `export`, the layout of `read_fact_export`."""
+    held = split["test"] + split["val"]
+    predictions = fact_predictions(docs, export, held)
+    out = {}
+    for clipset in CLIPSETS:
+        members = split["test"] if clipset == "test" else held
+        gt = dict((c, truth[c]) for c in members)
+        pred = dict((c, predictions.get(c, [])) for c in members)
+        out[clipset] = {"official": score(evaluate, gt, pred,
+                                          top_returns=TOP_RETURNS),
+                        "n_clips": len(members),
+                        "n_instances": sum(len(gt[c]) for c in members)}
+    return out
+
+
 # files and the run
 
 OFFICIAL_KEYS = ("mAP", "R@50", "R@100", "P@1", "P@5", "P@10")
@@ -750,10 +832,13 @@ def _rel(path):
     return os.path.relpath(os.path.abspath(path), ROOT)
 
 
-def run_dataset(spec, out_dir, official, crosscheck=None):
+def run_dataset(spec, out_dir, official, crosscheck=None,
+                fact_export_path=None):
     """Score every predictor on one dataset, write the prediction files and
     `metrics_<name>.json` into `out_dir`, and return the metrics. `official`
-    and `crosscheck` come from `pinned_evaluator`."""
+    and `crosscheck` come from `pinned_evaluator`. `fact_export_path`, the
+    layout of `read_fact_export`, adds the `fact` key, and `fact_check`
+    scores the unchanged oracle of `spec["truth"]` by the same predictor."""
     name = spec["name"]
     split = read_split(spec["split"])
     export = read_export(spec["export"])
@@ -906,6 +991,15 @@ def run_dataset(spec, out_dir, official, crosscheck=None):
         "choice_b": choice,
         "rows": rows,
     }
+    if fact_export_path:
+        from planner import oracle_source
+        metrics["fact"] = fact_block(docs, truth, split, evaluate,
+                                     read_fact_export(fact_export_path))
+        check_path = os.path.join(out_dir, "oracle_check_%s.npz" % name)
+        oracle_source.build(spec["truth"], spec["export"], check_path,
+                            num_objs=export["N"])
+        metrics["fact_check"] = fact_block(docs, truth, split, evaluate,
+                                           read_fact_export(check_path))
     with open(os.path.join(out_dir, "metrics_%s.json" % name), "w") as f:
         json.dump(metrics, f, indent=1, sort_keys=True)
     return metrics
@@ -1169,6 +1263,9 @@ def main(argv=None):
     ap.add_argument("--export", help="a learned export; needs --run")
     ap.add_argument("--run", help="the training run folder of --export")
     ap.add_argument("--truth", help="a truth folder instead of the default")
+    ap.add_argument("--fact-export",
+                    help="a fact-space export, the layout of "
+                    "read_fact_export; needs --run")
     args = ap.parse_args(argv)
     if args.figures:
         for path in figures(args.out, args.figures):
@@ -1179,11 +1276,14 @@ def main(argv=None):
         return 0
     if not args.dataset:
         ap.error("--dataset is necessary to score a rung")
+    if args.fact_export and not args.run:
+        ap.error("--fact-export needs --run")
     official = pinned_evaluator(OFFICIAL)
     crosscheck = pinned_evaluator(CROSSCHECK)
     spec = dataset_spec(args.dataset, export=args.export, run=args.run,
                         truth=args.truth)
-    metrics = run_dataset(spec, args.out, official, crosscheck)
+    metrics = run_dataset(spec, args.out, official, crosscheck,
+                          fact_export_path=args.fact_export)
     for row in metrics["rows"]:
         o = row["official"]
         print("%-4s %-8s %-10s mAP %.4f  R@50 %.4f  R@100 %.4f  P@1 %.4f  "

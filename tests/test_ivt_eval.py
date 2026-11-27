@@ -478,6 +478,57 @@ class TestReadoutRoutes(unittest.TestCase):
         self.assertEqual(scores[:, 1].max(), 1.0)
 
 
+# the fact predictor (interface C2)
+
+def _ivt_fact_export(root, clips, n_frames=10, num_objs=3,
+                     vocab=("in", "on")):
+    """A fact-space export matching the two relations of `_ivt_rung`:
+    (hand, on, cup) at frames [2, 6), (cup, in, hand) at frames [6, 9)."""
+    from planner.relation_oracle import _pair_index
+    pairs = _pair_index(num_objs)
+    width = len(pairs) * len(vocab)
+    latents = np.zeros((n_frames, width), dtype=np.int8)
+    v_on, v_in = vocab.index("on"), vocab.index("in")
+    latents[2:6, pairs[(0, 1)] * len(vocab) + v_on] = 1
+    latents[6:9, pairs[(1, 0)] * len(vocab) + v_in] = 1
+    ids, lat = [], []
+    for clip in clips:
+        ids += ["%s/%06d" % (clip, t) for t in range(n_frames)]
+        lat.append(latents)
+    path = os.path.join(root, "fact.npz")
+    np.savez(path, latents=np.vstack(lat), frame_ids=np.array(ids),
+             predicates=np.array(vocab), num_objs=num_objs)
+    return path
+
+
+@NEED_IVT
+class TestFactPairAP(unittest.TestCase):
+    """`--fact-export`, the same option as `triplet_eval`: pair AP from the
+    fact rows, beside the unchanged predictor rows."""
+
+    def test_fact_and_fact_check_reach_the_perfect_ceiling(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        spec = _ivt_rung(tmp)
+        path = _ivt_fact_export(tmp, ["s1", "v1"])
+        out = os.path.join(tmp, "out")
+        metrics = ie.run_dataset(spec, out, fact_export=path)
+        for key in ("fact", "fact_check"):
+            self.assertIn(key, metrics)
+            for clipset in ("test", "testval"):
+                self.assertAlmostEqual(
+                    metrics[key][clipset]["own"]["it"]["mAP"], 1.0,
+                    places=12, msg=(key, clipset))
+        # the old predictor rows keep their values
+        self.assertEqual(self.row(metrics, "test", "perfect")
+                         ["package"]["ivt"]["mAP"], 1.0)
+
+    @staticmethod
+    def row(metrics, clipset, predictor):
+        return [r for r in metrics["rows"] if r["clips"] == clipset
+                and r["predictor"] == predictor][0]
+
+
 class TestCommandLine(unittest.TestCase):
 
     def test_the_command_line_needs_a_dataset(self):
