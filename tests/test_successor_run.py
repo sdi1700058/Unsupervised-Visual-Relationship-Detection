@@ -47,6 +47,10 @@ class RunTests(unittest.TestCase):
         self.assertIn("| source |", t)
         self.assertIn("test+val", t)
         self.assertIn("## Summary", t)
+        # Without --oracle there are no gt_values/gt_objects rows, so the
+        # summary must not list these two sources at all.
+        self.assertNotIn("gt_values", res["summary"])
+        self.assertNotIn("gt_objects", res["summary"])
 
     def test_the_dead_flag_is_computed_once_for_each_source(self):
         z, f, lab, split = sp.hypercube(n_transitions=40, seed=1)
@@ -61,6 +65,7 @@ class RunTests(unittest.TestCase):
     def test_vidvrd_writes_a_dash(self):
         res = run.run("vidvrd", [(self.export, self.run_dir)], seeds=(0,))
         self.assertEqual(res["rows"], [])
+        self.assertEqual(res["summary"], {})
         self.assertIn("-", run.table(res))
 
     def test_second_pair_with_a_different_row_order_stops(self):
@@ -98,13 +103,13 @@ class SegmentTests(unittest.TestCase):
 
 class GTSourceInvarianceTests(unittest.TestCase):
     def test_a_fixed_slot_order_for_every_clip_gives_the_same_scores(self):
-        """The design's invariance (notes/thesis/.../2026-11-07-random-
-        baselines-design.md section 2): one order for every clip changes no
-        successor score, because scoring sees only bit positions.
+        """The random-baselines design's invariance: one order for every
+        clip changes no successor score, because scoring sees only bit
+        positions.
 
-        `np.random.RandomState` is a C extension type, so its method cannot
-        be mocked directly. The real class is wrapped instead, with
-        `permutation` always giving the same non-identity order.
+        `np.random.RandomState` is a C extension type, so mock.patch cannot
+        set its method directly. This test wraps the real class instead,
+        and makes `permutation` always return the same non-identity order.
         """
         real_random_state = np.random.RandomState
 
@@ -124,6 +129,7 @@ class GTSourceInvarianceTests(unittest.TestCase):
             z_perm, identity_clips = src.gt_objects(
                 z, f, num_objs=4, vocab_size=1, seed=7)
         self.assertEqual(identity_clips, 0)
+        self.assertFalse(np.array_equal(z_perm, z))
         oracle_rows = run._rows("oracle", 1, z, f, lab, split, sp.UNITS,
                                 sp.RULES, False)
         gt_rows = run._rows("gt_objects", 0, z_perm, f, lab, split, sp.UNITS,
@@ -182,6 +188,44 @@ class BeatsNoChangeTests(unittest.TestCase):
         self.assertFalse(run.beats_no_change({"mean": 0.3}, {"mean": 0.1}))
         self.assertFalse(run.beats_no_change({"mean": 0.1}, {"mean": 0.1}))
 
-    def test_false_when_either_side_is_missing(self):
-        self.assertFalse(run.beats_no_change(None, {"mean": 0.1}))
-        self.assertFalse(run.beats_no_change({"mean": 0.1}, None))
+    def test_none_when_either_side_is_missing(self):
+        # Missing data is not a share, and a plain False would read as "the
+        # source did not beat the floor", which is a different claim.
+        self.assertIsNone(run.beats_no_change(None, {"mean": 0.1}))
+        self.assertIsNone(run.beats_no_change({"mean": 0.1}, None))
+        self.assertIsNone(run.beats_no_change(None, None))
+
+
+def _row(source, unit, rule, bit_error, floor):
+    return {"source": source, "unit": unit, "rule": rule,
+            "result": {"model": {"bit_error": {"micro": bit_error},
+                                 "exact": {"micro": 1.0},
+                                 "hits1": {"micro": 1.0}},
+                      "no_change": {"bit_error": {"micro": floor}}}}
+
+
+class SummaryTests(unittest.TestCase):
+    def test_beats_no_change_is_none_without_a_matching_source(self):
+        rows = [_row("learned", "frame", "union", 0.1, 0.3)]
+        summary = run._summary(rows, ["frame"], ["union"])
+        self.assertIsNone(summary["random"]["frame"]["union"]["bit_error"])
+        self.assertIsNone(summary["random"]["frame"]["union"]["beats_no_change"])
+
+    def test_beats_no_change_tells_true_from_missing(self):
+        rows = [_row("learned", "frame", "union", 0.1, 0.3)]
+        summary = run._summary(rows, ["frame"], ["union"])
+        self.assertTrue(summary["learned"]["frame"]["union"]["beats_no_change"])
+
+    def test_gt_sources_are_absent_without_matching_rows(self):
+        rows = [_row("learned", "frame", "union", 0.1, 0.3)]
+        summary = run._summary(rows, ["frame"], ["union"])
+        self.assertNotIn("gt_values", summary)
+        self.assertNotIn("gt_objects", summary)
+
+    def test_gt_sources_appear_once_their_rows_exist(self):
+        rows = [_row("learned", "frame", "union", 0.1, 0.3),
+                _row("gt_values", "frame", "union", 0.2, 0.3)]
+        summary = run._summary(rows, ["frame"], ["union"])
+        self.assertIn("gt_values", summary)
+        self.assertNotIn("gt_objects", summary)
+        self.assertTrue(summary["gt_values"]["frame"]["union"]["beats_no_change"])

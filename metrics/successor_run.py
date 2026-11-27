@@ -99,17 +99,20 @@ def _no_change_range(rows, source, unit, rule):
 
 def beats_no_change(bit_error_range, floor_range):
     """True when the mean bit error of `bit_error_range` is lower than the
-    mean of its own no-change floor `floor_range`. Either `None` gives False."""
+    mean of its own no-change floor `floor_range`. Either `None` gives `None`:
+    missing data is not the same claim as "did not beat the floor"."""
     if bit_error_range is None or floor_range is None:
-        return False
+        return None
     return bit_error_range["mean"] < floor_range["mean"]
 
 
 def _summary(rows, units, rules):
     """`{source: {unit: {rule: {key: range}}}}` for the learned and random
-    sources, and the two ground-truth random sources when present."""
+    sources, and the two ground-truth random sources that have rows."""
     out = {}
-    for source in ("learned",) + RANDOM_SOURCES + GT_SOURCES:
+    present_gt = tuple(s for s in GT_SOURCES
+                       if any(r["source"] == s for r in rows))
+    for source in ("learned",) + RANDOM_SOURCES + present_gt:
         out[source] = {}
         for unit in units:
             out[source][unit] = {}
