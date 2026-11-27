@@ -180,7 +180,9 @@ def pooled_aps(clips, table):
     """`{component: {"AP", "mAP"}}` of every clip joined into one pass.
 
     Each column gets one AP over the rows of every clip, not the mean of
-    the per-clip AP. This is the own copy of `Recognition.compute_global_AP`.
+    the per-clip AP: `clip_component_aps` of the one joined pass, with the
+    mean of its own `mean_skip_nan`. This is the own copy of
+    `Recognition.compute_global_AP`.
     """
     _check_table(table, len(table))
     n = len(table)
@@ -188,57 +190,45 @@ def pooled_aps(clips, table):
                         + [np.zeros((0, n))])
     scores = np.vstack([np.asarray(s, dtype=np.float64) for _, s in clips]
                        + [np.zeros((0, n))])
+    pooled = clip_component_aps(targets, scores, table)
+    return dict((component, {"AP": np.asarray(ap, dtype=np.float64),
+                             "mAP": fe.mean_skip_nan(ap)})
+               for component, ap in pooled.items())
+
+
+def _package_pass(clips, table, method, components=COMPONENTS):
+    """`{component: {"AP", "mAP"}}` from one `Recognition` pass: every clip
+    through `update` and `video_end`, then `method` ("compute_video_AP",
+    the per-clip pass, or "compute_global_AP", the pooled pass)."""
+    for component in components:
+        if component not in COMPONENTS:
+            # compute_video_AP("vt") or compute_global_AP("vt") calls
+            # sys.exit.
+            raise ValueError("component %r does not reach the package"
+                             % (component,))
+    m = recognition(table)
+    for targets, scores in clips:
+        m.update(np.asarray(targets, dtype=int),
+                 np.asarray(scores, dtype=np.float64))
+        m.video_end()
     out = {}
-    for component in COMPONENTS:
-        truth = component_matrix(targets, table, component)
-        score = component_matrix(scores, table, component)
-        ap = np.array([fe.average_precision(truth[:, k], score[:, k])
-                       for k in range(truth.shape[1])])
-        out[component] = {"AP": ap, "mAP": fe.mean_skip_nan(ap)}
+    for component in components:
+        _check_table(m.bank, m.num_class)
+        got = getattr(m, method)(component)
+        out[component] = {"AP": np.asarray(got["AP"], dtype=np.float64),
+                          "mAP": float(got["mAP"])}
     return out
 
 
 def package_pooled_scores(clips, table, components=COMPONENTS):
     """`{component: {"AP", "mAP"}}` from `Recognition.compute_global_AP`:
     the package's own pooled pass over every clip joined."""
-    for component in components:
-        if component not in COMPONENTS:
-            # compute_global_AP("vt") calls sys.exit.
-            raise ValueError("component %r does not reach the package"
-                             % (component,))
-    m = recognition(table)
-    for targets, scores in clips:
-        m.update(np.asarray(targets, dtype=int),
-                 np.asarray(scores, dtype=np.float64))
-        m.video_end()
-    out = {}
-    for component in components:
-        _check_table(m.bank, m.num_class)
-        got = m.compute_global_AP(component)
-        out[component] = {"AP": np.asarray(got["AP"], dtype=np.float64),
-                          "mAP": float(got["mAP"])}
-    return out
+    return _package_pass(clips, table, "compute_global_AP", components)
 
 
 def package_scores(clips, table, components=COMPONENTS):
     """`{component: {"AP", "mAP"}}` from `Recognition.compute_video_AP`."""
-    for component in components:
-        if component not in COMPONENTS:
-            # compute_video_AP("vt") calls sys.exit.
-            raise ValueError("component %r does not reach the package"
-                             % (component,))
-    m = recognition(table)
-    for targets, scores in clips:
-        m.update(np.asarray(targets, dtype=int),
-                 np.asarray(scores, dtype=np.float64))
-        m.video_end()
-    out = {}
-    for component in components:
-        _check_table(m.bank, m.num_class)
-        got = m.compute_video_AP(component)
-        out[component] = {"AP": np.asarray(got["AP"], dtype=np.float64),
-                          "mAP": float(got["mAP"])}
-    return out
+    return _package_pass(clips, table, "compute_video_AP", components)
 
 
 def largest_difference(a, b):
