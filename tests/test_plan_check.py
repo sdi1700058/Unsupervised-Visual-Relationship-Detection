@@ -182,5 +182,33 @@ class TestMerge(unittest.TestCase):
         self.assertEqual(got["ceiling"], {"S1": 1, "k2": 1})
 
 
+class SourceOfTests(unittest.TestCase):
+    def test_reads_a_single_word_source(self):
+        self.assertEqual(pc.source_of("plans_se_random_seed0_test.json"), "random")
+        self.assertEqual(pc.source_of("plans_se_oracle_test.json"), "oracle")
+        self.assertEqual(pc.source_of("plans_se_learned_test.json"), "learned")
+
+    def test_reads_the_two_ground_truth_sources(self):
+        # gt_values and gt_objects carry an underscore of their own, so a
+        # plain split on "_" at a fixed position would read "gt", not the
+        # whole name.
+        self.assertEqual(
+            pc.source_of("plans_se_gt_values_seed1_test.json"), "gt_values")
+        self.assertEqual(
+            pc.source_of("plans_se_gt_objects_seed0_test.json"), "gt_objects")
+
+
+class CheckGuardTests(unittest.TestCase):
+    def test_oracle_plans_cannot_be_checked(self):
+        with self.assertRaises(SystemExit):
+            pc.main(["check", "/x/plans_se_oracle_test.json", "RUN", "E.npz"])
+
+    def test_gt_values_and_gt_objects_plans_cannot_be_checked(self):
+        for name in ("plans_se_gt_values_seed0_test.json",
+                     "plans_se_gt_objects_seed1_test.json"):
+            with self.assertRaises(SystemExit):
+                pc.main(["check", "/x/" + name, "RUN", "E.npz"])
+
+
 if __name__ == "__main__":
     unittest.main()

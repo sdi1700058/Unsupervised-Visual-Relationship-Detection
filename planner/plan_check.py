@@ -23,11 +23,13 @@ import os
 
 import numpy as np
 
-from metrics.sources import clip_transitions, read_split, row_split
+from metrics.sources import GT_SOURCES, clip_transitions, read_split, row_split
 from planner.plan_validity import motion_model, plan_validity
 
 RULES = ("teleport", "flicker", "malformed", "offcanvas")
 CANVAS = (300, 200)  # width, height, as in planner/plan_validity.py
+# These sources have no decoder: their plans go to table as they are.
+NO_DECODER_SOURCES = ("oracle",) + GT_SOURCES
 
 
 def motion_bound(gt_boxes, frame_ids, split):
@@ -193,8 +195,17 @@ def table(results_by_source):
 
 
 def source_of(plans_path):
-    """The source of a `plans_<ds>_<source>[_seedN]_<clips>.json` file."""
-    return os.path.basename(plans_path).split("_")[2]
+    """The source of a `plans_<ds>_<source>[_seedN]_<clips>.json` file.
+
+    `gt_values` and `gt_objects` carry an underscore of their own, so they
+    need both words, not the word at a fixed position.
+    """
+    parts = os.path.basename(plans_path).split("_")
+    if len(parts) > 3:
+        two_words = parts[2] + "_" + parts[3]
+        if two_words in GT_SOURCES:
+            return two_words
+    return parts[2]
 
 
 def merge(paths):
@@ -232,9 +243,10 @@ def main(argv=None):
                    help="NAME=PATH[,PATH...], one source named oracle")
     a = ap.parse_args(argv)
     if a.command == "check":
-        if source_of(a.plans) == "oracle":
-            raise SystemExit("oracle states cannot be decoded: give the oracle "
-                             "plans to table as they are")
+        source = source_of(a.plans)
+        if source in NO_DECODER_SOURCES:
+            raise SystemExit("%s states cannot be decoded: give its plans "
+                             "to table as they are" % source)
         from model.latents.decode_any import decode_boxes, load_decoder
         net = load_decoder(a.run_dir)
         with open(a.plans) as f:
