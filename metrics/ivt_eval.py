@@ -176,6 +176,50 @@ def _decompose_once(m):
     return decompose
 
 
+def pooled_aps(clips, table):
+    """`{component: {"AP", "mAP"}}` of every clip joined into one pass.
+
+    Each column gets one AP over the rows of every clip, not the mean of
+    the per-clip AP. This is the own copy of `Recognition.compute_global_AP`.
+    """
+    _check_table(table, len(table))
+    n = len(table)
+    targets = np.vstack([np.asarray(t, dtype=np.float64) for t, _ in clips]
+                        + [np.zeros((0, n))])
+    scores = np.vstack([np.asarray(s, dtype=np.float64) for _, s in clips]
+                       + [np.zeros((0, n))])
+    out = {}
+    for component in COMPONENTS:
+        truth = component_matrix(targets, table, component)
+        score = component_matrix(scores, table, component)
+        ap = np.array([fe.average_precision(truth[:, k], score[:, k])
+                       for k in range(truth.shape[1])])
+        out[component] = {"AP": ap, "mAP": fe.mean_skip_nan(ap)}
+    return out
+
+
+def package_pooled_scores(clips, table, components=COMPONENTS):
+    """`{component: {"AP", "mAP"}}` from `Recognition.compute_global_AP`:
+    the package's own pooled pass over every clip joined."""
+    for component in components:
+        if component not in COMPONENTS:
+            # compute_global_AP("vt") calls sys.exit.
+            raise ValueError("component %r does not reach the package"
+                             % (component,))
+    m = recognition(table)
+    for targets, scores in clips:
+        m.update(np.asarray(targets, dtype=int),
+                 np.asarray(scores, dtype=np.float64))
+        m.video_end()
+    out = {}
+    for component in components:
+        _check_table(m.bank, m.num_class)
+        got = m.compute_global_AP(component)
+        out[component] = {"AP": np.asarray(got["AP"], dtype=np.float64),
+                          "mAP": float(got["mAP"])}
+    return out
+
+
 def package_scores(clips, table, components=COMPONENTS):
     """`{component: {"AP", "mAP"}}` from `Recognition.compute_video_AP`."""
     for component in components:
@@ -360,8 +404,11 @@ def run_dataset(spec, out_dir):
             package = package_scores(pairs, table)
             own = mean_aps([aps[predictor][c] for c in clips])
             diff = largest_difference(package, own)
+            pooled_package = package_pooled_scores(pairs, table)
+            pooled_own = pooled_aps(pairs, table)
+            pooled_diff = largest_difference(pooled_package, pooled_own)
             if predictor in NAMELESS:
-                for scored in (package, own):
+                for scored in (package, own, pooled_package, pooled_own):
                     for component in WITH_PREDICATE:
                         scored[component] = {"AP": None, "mAP": None}
             rows_out.append({
@@ -369,7 +416,10 @@ def run_dataset(spec, out_dir):
                 "n_clips": len(clips),
                 "n_frames": int(sum(len(frames[c]) for c in clips)),
                 "package": package, "own": own,
-                "largest_difference": diff, "agree": diff <= TOLERANCE})
+                "largest_difference": diff, "agree": diff <= TOLERANCE,
+                "pooled": {"package": pooled_package, "own": pooled_own,
+                          "largest_difference": pooled_diff,
+                          "agree": pooled_diff <= TOLERANCE}})
     perfect = [r for r in rows_out if r["predictor"] == "perfect"]
     metrics = {
         "dataset": name,
@@ -385,7 +435,7 @@ def run_dataset(spec, out_dir):
         "clips": dict((k, len(v)) for k, v in split.items()),
         "self_check": all(abs(r["own"][comp]["mAP"] - 1.0) <= TOLERANCE
                           for r in perfect for comp in COMPONENTS),
-        "agree": all(r["agree"] for r in rows_out),
+        "agree": all(r["agree"] and r["pooled"]["agree"] for r in rows_out),
         "rows": rows_out,
     }
     if not os.path.isdir(out_dir):
@@ -397,10 +447,11 @@ def run_dataset(spec, out_dir):
 
 
 def markdown_table(out_dir):
-    """One table: the package mAP of each component, test clips first."""
+    """One table: the package mAP of each component, test clips first, with
+    the pooled value of `it` beside the per-clip value."""
     out = ["| dataset | clips | predictor | " + " | ".join(COMPONENTS)
-           + " | largest difference |",
-           "|---|---|---|" + "---|" * len(COMPONENTS) + "---|"]
+           + " | it pooled | largest difference |",
+           "|---|---|---|" + "---|" * len(COMPONENTS) + "---|---|"]
     for clipset in fe.CLIPSETS:
         for name in te.LADDER:
             path = os.path.join(out_dir, "ivt_%s.json" % name)
@@ -414,10 +465,13 @@ def markdown_table(out_dir):
                 cells = ["n/a" if r["package"][c]["mAP"] is None
                          else "%.4f" % r["package"][c]["mAP"]
                          for c in COMPONENTS]
+                pooled = (r.get("pooled") or {}).get("package", {}).get("it")
+                pooled_it = None if pooled is None else pooled["mAP"]
                 diff = r["largest_difference"]
-                out.append("| %s | %s | %s | %s | %s |" % (
+                out.append("| %s | %s | %s | %s | %s | %s |" % (
                     te.LABELS[name], clipset, r["predictor"],
                     " | ".join(cells),
+                    "n/a" if pooled_it is None else "%.4f" % pooled_it,
                     "inf" if diff is None else "%.1e" % diff))
     if len(out) == 2:
         raise SystemExit("no ivt_<dataset>.json in %s" % out_dir)

@@ -23,6 +23,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from metrics import frame_eval as fe                             # noqa: E402
 from metrics import ivt_eval as ie                              # noqa: E402
 from metrics import triplet_eval as te                          # noqa: E402
 from tests.test_triplet_eval import _doc, _toy_rung              # noqa: E402
@@ -109,6 +110,36 @@ class TestOwnCopy(unittest.TestCase):
         self.assertGreater(ie.largest_difference(a, b), 0.0)
         c = ie.own_scores([CLIP_B], TABLE)
         self.assertEqual(ie.largest_difference(a, c), float("inf"))
+
+
+class TestPooledAP(unittest.TestCase):
+    """The pooled AP joins the rows of every clip before it scores a column.
+    Clip A and clip B each hold a different share of the positive class, so
+    the pooled AP differs from the mean of the per-clip AP (interface C5).
+    """
+
+    def test_pooled_ap_differs_from_the_mean_of_per_clip_ap(self):
+        clips = [CLIP_A, CLIP_B]
+        per_clip_mean = ie.own_scores(clips, TABLE)["ivt"]["mAP"]
+        pooled = ie.pooled_aps(clips, TABLE)["ivt"]
+        targets_all = np.vstack([t for t, _ in clips])
+        scores_all = np.vstack([s for _, s in clips])
+        by_hand = [fe.average_precision(targets_all[:, k], scores_all[:, k])
+                  for k in range(len(TABLE))]
+        self.assertNotAlmostEqual(pooled["mAP"], per_clip_mean, places=6)
+        np.testing.assert_allclose(pooled["AP"], by_hand, atol=1e-12)
+        self.assertAlmostEqual(pooled["mAP"], float(np.nanmean(by_hand)),
+                               places=12)
+
+    @NEED_IVT
+    def test_pooled_ap_agrees_with_compute_global_ap(self):
+        clips = [CLIP_A, CLIP_B]
+        own = ie.pooled_aps(clips, TABLE)
+        package = ie.package_pooled_scores(clips, TABLE)
+        self.assertLessEqual(ie.largest_difference(package, own),
+                             ie.TOLERANCE)
+        self.assertAlmostEqual(package["ivt"]["mAP"], 0.5462962962962963,
+                               places=12)
 
 
 @NEED_IVT
@@ -356,6 +387,21 @@ class TestRunDataset(unittest.TestCase):
         self.assertTrue(self.metrics["agree"])
         self.assertEqual(len(self.metrics["rows"]), 2 * len(ie.PREDICTORS))
 
+    def test_each_row_holds_a_pooled_value_that_agrees(self):
+        for r in self.metrics["rows"]:
+            self.assertIn("pooled", r)
+            self.assertTrue(r["pooled"]["agree"], r["predictor"])
+            self.assertLessEqual(r["pooled"]["largest_difference"],
+                                 ie.TOLERANCE, r["predictor"])
+
+    def test_the_per_clip_value_does_not_move_when_pooled_is_added(self):
+        # perfect scores every class at 1.0 on both the per-clip and the
+        # pooled pass: the per-clip value has not changed.
+        row = self.row("test", "perfect")
+        for component in ie.COMPONENTS:
+            self.assertEqual(row["package"][component]["mAP"], 1.0)
+            self.assertEqual(row["pooled"]["package"][component]["mAP"], 1.0)
+
     def test_the_metrics_file_records_the_run(self):
         with open(os.path.join(self.out, "ivt_se.json")) as f:
             m = json.load(f)
@@ -369,6 +415,17 @@ class TestRunDataset(unittest.TestCase):
         text = ie.markdown_table(self.out)
         self.assertIn("| SE | test | perfect | 1.0000 | 1.0000 |", text)
         self.assertIn("| SE | testval | ridge | 0.6500 |", text)
+
+    def test_the_table_shows_the_pooled_it_value(self):
+        text = ie.markdown_table(self.out)
+        self.assertIn("it pooled", text)
+        with open(os.path.join(self.out, "ivt_se.json")) as f:
+            m = json.load(f)
+        row = [r for r in m["rows"]
+              if r["clips"] == "test" and r["predictor"] == "perfect"][0]
+        pooled_it = row["pooled"]["package"]["it"]["mAP"]
+        self.assertEqual(pooled_it, 1.0)
+        self.assertIn("%.4f |" % pooled_it, text)
 
 
 @NEED_IVT
