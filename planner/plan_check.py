@@ -24,7 +24,9 @@ import os
 import numpy as np
 
 from metrics.sources import clip_transitions, read_split, row_split
+from planner.plan_score import score_window
 from planner.plan_validity import motion_model, plan_validity
+from planner.windows import extract_intermediate_states, linear_interp_bboxes
 
 RULES = ("teleport", "flicker", "malformed", "offcanvas")
 CANVAS = (300, 200)  # width, height, as in planner/plan_validity.py
@@ -86,10 +88,64 @@ def real_ceiling(windows, gt_boxes, latents, boxes_of, model, canvas=CANVAS):
     return out
 
 
-def check(plans, traces, export, split_of_clip, decode, canvas=CANVAS):
-    """Add `valid` and `violations` to each record of `plans`, and the ceiling.
+def _no_steps():
+    return {"mse": None, "iou": None, "baseline_mse": None, "ratio": None,
+            "count": 0}
 
-    `decode` maps latents `(n, n_bits)` to boxes `(n, N, 4)`.
+
+def step_errors(plan_boxes, real_boxes, matching="hungarian"):
+    """The box error of the plan against the real window, step by step.
+
+    `plan_boxes` holds the decoded boxes of every plan state, start, each
+    interior state and goal, shape `(plan_length + 1, n_objs, 4)`.
+    `real_boxes` holds the true boxes of the rows i to j of the export,
+    shape `(j - i + 1, n_objs, 4)`.
+
+    The interior plan states are resampled to the number of real
+    intermediate frames with `windows.extract_intermediate_states`. The
+    slots are matched once for the whole window with a Hungarian
+    assignment, as `plan_score.score_window` does. The same match scores
+    both the box MSE and the IoU. A slot with no true box at a frame does
+    not enter the mean. This follows the rule of `plan_score.bbox_mse`.
+
+    The result also carries the MSE of the straight line between the real
+    start and goal boxes. It also carries the ratio of the plan error to
+    that line.
+
+    A plan of length 1 has no interior state. A window with no intermediate
+    frame has nothing to score. Both cases give None values and a count
+    of 0.
+    """
+    plan_boxes = np.asarray(plan_boxes, dtype=np.float64)
+    real_boxes = np.asarray(real_boxes, dtype=np.float64)
+    n_intermediate = len(real_boxes) - 2
+    if n_intermediate <= 0 or len(plan_boxes) <= 2:
+        return _no_steps()
+
+    n_objs = real_boxes.shape[1]
+    flat = plan_boxes.reshape(len(plan_boxes), -1)
+    interior, _exact = extract_intermediate_states(flat, n_intermediate)
+    interior = interior.reshape(n_intermediate, n_objs, 4)
+
+    real_intermediate = real_boxes[1:-1]
+    baseline = linear_interp_bboxes(real_boxes[0], real_boxes[-1],
+                                    n_intermediate)
+
+    scored = score_window(interior, real_intermediate, baseline_trace=baseline,
+                          matching=matching)
+    return {"mse": scored["planner"]["mean_mse"],
+            "iou": scored["planner_iou"]["mean_iou"],
+            "baseline_mse": scored["baseline_linear"]["mean_mse"],
+            "ratio": scored["mse_ratio"],
+            "count": n_intermediate}
+
+
+def check(plans, traces, export, split_of_clip, decode, canvas=CANVAS):
+    """Add `valid`, `violations` and `steps` to each record, and the ceiling.
+
+    `decode` maps latents `(n, n_bits)` to boxes `(n, N, 4)`. `steps` holds
+    the result of `step_errors`, matched against the true boxes of rows i
+    to j of the window. It is `None` for a plan not found.
     """
     frame_ids = [str(f) for f in export["frame_ids"]]
     gt = np.asarray(export["gt_boxes"], dtype=np.float64)
@@ -103,10 +159,12 @@ def check(plans, traces, export, split_of_clip, decode, canvas=CANVAS):
         list(found.values()) + [latents[i:j + 1] for _, i, j in windows], decode)
     for r in records:
         if r["found"]:
-            v = violations(boxes_of(found[r["trace"]]), model, canvas)
-            r.update(valid=not any(v.values()), violations=v)
+            boxes = boxes_of(found[r["trace"]])
+            v = violations(boxes, model, canvas)
+            r.update(valid=not any(v.values()), violations=v,
+                    steps=step_errors(boxes, gt[r["row_i"]:r["row_j"] + 1]))
         else:
-            r.update(valid=False, violations=None)
+            r.update(valid=False, violations=None, steps=None)
     return dict(plans, records=records, motion_model=model,
                 ceiling=real_ceiling(windows, gt, latents, boxes_of, model, canvas))
 
@@ -141,11 +199,32 @@ def _apart(values, same):
     return [None if v is None else (v and not s) for v, s in zip(values, same)]
 
 
+def _steps_summary(rs):
+    """The median and mean MSE, the median ratio, the mean IoU and the
+    number of plans, over the `steps` result of each record.
+
+    A record with no `steps` result, or a `steps` result of count 0, takes
+    no part in any of the four numbers.
+    """
+    mse = [r["steps"]["mse"] for r in rs
+          if r.get("steps") and r["steps"]["mse"] is not None]
+    ratio = [r["steps"]["ratio"] for r in rs
+            if r.get("steps") and r["steps"]["ratio"] is not None]
+    iou = [r["steps"]["iou"] for r in rs
+          if r.get("steps") and r["steps"]["iou"] is not None]
+    return {"median_mse": float(np.median(mse)) if mse else None,
+            "mean_mse": float(np.mean(mse)) if mse else None,
+            "median_ratio": float(np.median(ratio)) if ratio else None,
+            "mean_iou": float(np.mean(iou)) if iou else None,
+            "n_plans": len(mse)}
+
+
 def summary(results_by_source):
     """The found, valid and optimal shares by rule, setup, planner and source.
 
     The source named `oracle` gives the optimal lengths. A task whose start
     equals its goal in a source counts apart, not as found, valid or optimal.
+    `steps` adds the box-error summary of `_steps_summary`.
     """
     oracle = results_by_source.get("oracle", {"records": []})["records"]
     lengths = oracle_lengths(oracle)
@@ -165,7 +244,8 @@ def summary(results_by_source):
             "valid": None if oracle_source else _share(
                 _apart([r.get("valid") for r in rs], same)),
             "optimal": None if oracle_source else _share(
-                _apart([optimal(r, lengths) for r in rs], same))})
+                _apart([optimal(r, lengths) for r in rs], same)),
+            "steps": _steps_summary(rs)})
     return rows
 
 
