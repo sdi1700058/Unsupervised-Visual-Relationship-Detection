@@ -525,6 +525,217 @@ class TestOneToOneAssignment(unittest.TestCase):
         self.assertEqual(agreement[2], 1.0)
 
 
+class TestJaccardAssignment(unittest.TestCase):
+    """The one-to-one map of the report of 15/09 (interface C6): the
+    Hungarian method on the Jaccard index of predicate and true name, not
+    on the raw count of `one_to_one_assignment`.
+    """
+
+    def test_the_jaccard_map_differs_from_the_count_map(self):
+        # 8 rows, two predicates (the columns of X) and two true names, "in"
+        # and "on" (the columns of Y). The raw count favours predicate 0
+        # with "on" (4 rows against 1 for "in"), so the count map pairs
+        # predicate 0 with "on" and predicate 1 with "in".
+        #
+        # The Jaccard index swaps the pairing. Predicate 0 is on in 7 of
+        # the 8 rows: its Jaccard index is 1 / 8 with "in" and 4 / 7 with
+        # "on". Predicate 1 is on in 3 rows: its Jaccard index is 1 / 4
+        # with "in" and 3 / 4 with "on". The pair (predicate 0, "in") and
+        # (predicate 1, "on") totals 1 / 8 + 3 / 4 = 0.875, above 4 / 7 +
+        # 1 / 4 = 0.821 for the swap. So the Jaccard map names predicate 0
+        # "in" and predicate 1 "on": predicate 1's near-perfect fit for
+        # "on" outweighs predicate 0's own closer raw fit for it.
+        X = np.array([[1, 1], [1, 0], [1, 0], [1, 0], [1, 1], [1, 0],
+                     [1, 1], [0, 0]])
+        Y = np.array([[0, 1], [0, 0], [0, 1], [0, 0], [1, 1], [0, 0],
+                     [0, 1], [1, 0]])
+        count_names, _ = te.one_to_one_assignment(X, Y)
+        jaccard_names, jaccard_agreement = te.jaccard_assignment(X, Y)
+        self.assertEqual(count_names.tolist(), [1, 0])
+        self.assertEqual(jaccard_names.tolist(), [0, 1])
+        self.assertAlmostEqual(jaccard_agreement[0], 1.0 / 8.0)
+        self.assertAlmostEqual(jaccard_agreement[1], 3.0 / 4.0)
+
+    def test_a_predicate_past_the_names_makes_no_prediction(self):
+        # Three predicates, two true names. The third predicate never
+        # coincides with a true name, so it gets no partner.
+        X = np.array([[1, 0, 0], [1, 0, 0], [0, 1, 0], [0, 1, 0],
+                     [0, 0, 1]])
+        Y = np.array([[1, 0], [1, 0], [0, 1], [0, 1], [0, 0]])
+        names, agreement = te.jaccard_assignment(X, Y)
+        self.assertEqual(names.tolist(), [0, 1, -1])
+        self.assertEqual(agreement[2], 0.0)
+
+    def test_a_predicate_with_jaccard_zero_to_its_only_partner_gets_none(self):
+        X = np.array([[1], [1]])
+        Y = np.array([[0], [0]])
+        names, agreement = te.jaccard_assignment(X, Y)
+        self.assertEqual(names.tolist(), [-1])
+        self.assertEqual(agreement.tolist(), [0.0])
+
+
+# the fact predictor (interface C2)
+
+def _fact_export(root, clips, n_frames=10, num_objs=3, vocab=("on",),
+                 bit=1, on_frames=range(2, 6)):
+    """A fact-space export, the layout of `planner/oracle_source.py`: one
+    bit for each frame, ordered slot pair and predicate. Slot 0 is the
+    subject, slot 1 the object, as `track_of_slot` gives `_doc`."""
+    from planner.relation_oracle import _pair_index
+    pairs = _pair_index(num_objs)
+    width = len(pairs) * len(vocab)
+    latents = np.zeros((n_frames, width), dtype=np.int8)
+    col = pairs[(0, 1)] * len(vocab)
+    for t in on_frames:
+        latents[t, col] = bit
+    ids, lat = [], []
+    for clip in clips:
+        ids += ["%s/%06d" % (clip, t) for t in range(n_frames)]
+        lat.append(latents)
+    path = os.path.join(root, "fact.npz")
+    np.savez(path, latents=np.vstack(lat),
+             frame_ids=np.array(ids), predicates=np.array(vocab),
+             num_objs=num_objs)
+    return path
+
+
+class TestFactRows(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def test_read_fact_export_cuts_the_rows_into_clips(self):
+        path = _fact_export(self.tmp, ["a", "b"])
+        export = te.read_fact_export(path)
+        self.assertEqual(export["vocabulary"], ["on"])
+        self.assertEqual(export["num_objs"], 3)
+        self.assertEqual(sorted(export["clips"]), ["a", "b"])
+        self.assertEqual(export["clips"]["a"]["frames"].tolist(),
+                         list(range(10)))
+        self.assertEqual(export["clips"]["a"]["latents"][:, 0].tolist(),
+                         [0, 0, 1, 1, 1, 1, 0, 0, 0, 0])
+
+    def test_fact_rows_follow_the_rule_of_probe_rows(self):
+        path = _fact_export(self.tmp, ["a"])
+        export = te.read_fact_export(path)
+        keys, scores = te.fact_rows(_doc("a"), export["clips"]["a"],
+                                    export["vocabulary"],
+                                    export["num_objs"])
+        self.assertEqual(len(keys), 20)   # 10 frames, 2 ordered pairs
+        self.assertEqual(keys[0], (0, 0, 1))
+        self.assertEqual(keys[1], (0, 1, 0))
+        on = [k for k, s in zip(keys, scores) if s[0] == 1.0]
+        self.assertEqual(on, [(t, 0, 1) for t in range(2, 6)])
+
+    def test_a_latents_width_that_disagrees_with_num_objs_stops_the_run(
+            self):
+        # fix round 1, T2-m: the width check of read_fact_export.
+        path = os.path.join(self.tmp, "bad.npz")
+        np.savez(path, latents=np.zeros((3, 5), dtype=np.int8),
+                frame_ids=np.array(["a/000000", "a/000001", "a/000002"]),
+                predicates=np.array(["on"]), num_objs=3)
+        # 3 objects, 1 predicate: width must be 3 * 2 * 1 = 6, not 5.
+        with self.assertRaises(SystemExit):
+            te.read_fact_export(path)
+
+    def test_a_missing_held_clip_stops_the_run_not_a_keyerror(self):
+        # fix round 1, T2-m: a held clip absent from the export stops the
+        # run with SystemExit, the method of a learned export, not
+        # KeyError.
+        path = _fact_export(self.tmp, ["a"])
+        export = te.read_fact_export(path)
+        with self.assertRaises(SystemExit):
+            te.fact_predictions({"a": _doc("a"), "b": _doc("b")}, export,
+                                ["a", "b"])
+
+
+@NEED_OFFICIAL
+class TestFactPredictor(unittest.TestCase):
+    """Section 4 of the random-baselines design: predicate v is on at a row
+    when its bit is 1, score 1.0, threshold 0.5."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.evaluate = staticmethod(te.load_evaluator(te.OFFICIAL))
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def test_the_fact_predictor_gives_map_one_on_a_known_clip(self):
+        doc = _doc("a")
+        path = _fact_export(self.tmp, ["a"])
+        export = te.read_fact_export(path)
+        pred = te.fact_predictions({"a": doc}, export, ["a"])
+        gt = {"a": te.relation_instances(doc)}
+        got = te.score(self.evaluate, gt, pred, top_returns=200)
+        self.assertEqual(got["mAP"], 1.0)
+
+    def test_every_bit_flipped_to_zero_makes_no_prediction_and_map_zero(
+            self):
+        doc = _doc("a")
+        path = _fact_export(self.tmp, ["a"], bit=0)
+        export = te.read_fact_export(path)
+        pred = te.fact_predictions({"a": doc}, export, ["a"])
+        self.assertEqual(pred["a"], [])
+        gt = {"a": te.relation_instances(doc)}
+        got = te.score(self.evaluate, gt, pred, top_returns=200)
+        self.assertEqual(got["mAP"], 0.0)
+
+    def test_n_clips_counts_only_the_clips_with_a_true_instance(self):
+        # fix round 1, T2-I1: a held clip with no true instance must not
+        # count in "n_clips", the convention of run_dataset's rows
+        # ("n_clips": len(scored), not len(members)).
+        doc_a = _doc("a")
+        doc_b = _doc("b", relations=())
+        docs = {"a": doc_a, "b": doc_b}
+        split = {"train": [], "val": [], "test": ["a", "b"]}
+        truth = {"a": te.relation_instances(doc_a),
+                "b": te.relation_instances(doc_b)}
+        self.assertEqual(truth["b"], [])
+        export = te.read_fact_export(_fact_export(self.tmp, ["a", "b"]))
+        block = te.fact_block(docs, truth, split, self.evaluate, export)
+        self.assertEqual(block["test"]["n_clips"], 1)
+        self.assertEqual(block["testval"]["n_clips"], 1)
+        # n_instances still counts every held clip, the rows' convention.
+        self.assertEqual(block["test"]["n_instances"], 1)
+
+
+@NEED_BOTH
+class TestFactExportCLI(unittest.TestCase):
+    """`--fact-export` (with `--run`) adds the `fact` and `fact_check` keys
+    to the metrics file, beside the unchanged predictor rows."""
+
+    def test_fact_export_writes_the_fact_and_fact_check_keys(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        spec = _toy_rung(tmp)
+        out = os.path.join(tmp, "out")
+        path = _fact_export(tmp, ["s1", "v1"])
+        metrics = te.run_dataset(spec, out, te.pinned_evaluator(te.OFFICIAL),
+                                 fact_export_path=path)
+        for key in ("fact", "fact_check"):
+            self.assertIn(key, metrics)
+            self.assertIn("test", metrics[key])
+            self.assertIn("testval", metrics[key])
+            self.assertEqual(metrics[key]["test"]["official"]["mAP"], 1.0)
+        with open(os.path.join(out, "metrics_se.json")) as f:
+            m = json.load(f)
+        self.assertIn("fact", m)
+        self.assertIn("fact_check", m)
+        # the old routes keep their values
+        self.assertEqual(te._row(metrics, "test", "perfect")
+                         ["official"]["mAP"], 1.0)
+
+    def test_fact_export_without_run_is_refused_on_the_command_line(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        with self.assertRaises(SystemExit):
+            te.main(["--dataset", "se", "--out", tmp,
+                    "--fact-export", os.path.join(tmp, "fact.npz")])
+
+
 class TestDatasetSpec(unittest.TestCase):
 
     def test_an_export_and_a_run_give_the_split_of_the_run(self):
@@ -581,9 +792,24 @@ class TestRunDataset(unittest.TestCase):
             self.assertEqual(check["clips_over_200"], 0)
 
     def test_perfect_and_the_routes_find_the_one_instance(self):
-        for predictor in ("perfect", "ridge", "m1_cv", "m1_fit", "one_to_one"):
+        for predictor in ("perfect", "ridge", "m1_cv", "m1_fit",
+                          "one_to_one", "jaccard_1to1"):
             self.assertEqual(self.row("test", predictor)["official"]["mAP"],
                              1.0, predictor)
+
+    def test_jaccard_1to1_is_a_route_and_the_old_routes_keep_their_values(
+            self):
+        self.assertIn("jaccard_1to1", te.ROUTES)
+        with open(os.path.join(self.out, "metrics_se.json")) as f:
+            m = json.load(f)
+        predictors = set(r["predictor"] for r in m["rows"])
+        self.assertIn("jaccard_1to1", predictors)
+        for predictor, want in (("perfect", 1.0), ("ridge", 1.0),
+                                ("m1_cv", 1.0), ("m1_fit", 1.0),
+                                ("one_to_one", 1.0)):
+            row = [r for r in m["rows"]
+                  if r["clips"] == "test" and r["predictor"] == predictor][0]
+            self.assertEqual(row["official"]["mAP"], want, predictor)
 
     def test_fosae_names_score_zero(self):
         self.assertEqual(self.row("test", "fosae_names")["official"]["mAP"],

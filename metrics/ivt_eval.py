@@ -33,8 +33,8 @@ from metrics import triplet_eval as te          # noqa: E402
 # The components of the package: i subject, v predicate, t object.
 COMPONENTS = ("ivt", "i", "v", "t", "iv", "it")
 COLUMN = {"ivt": 0, "i": 1, "v": 2, "t": 3, "iv": 4, "it": 5}
-ROUTES = ("ridge", "m1_cv", "m1_fit", "one_to_one", "fosae_any",
-          "presence")
+ROUTES = ("ridge", "m1_cv", "m1_fit", "one_to_one", "jaccard_1to1",
+          "fosae_any", "presence")
 PREDICTORS = ("perfect", "frequency") + ROUTES
 NAMELESS = ("fosae_any", "presence")   # predictors with no predicate name
 WITH_PREDICATE = ("ivt", "v", "iv")     # null in the JSON for NAMELESS
@@ -176,11 +176,34 @@ def _decompose_once(m):
     return decompose
 
 
-def package_scores(clips, table, components=COMPONENTS):
-    """`{component: {"AP", "mAP"}}` from `Recognition.compute_video_AP`."""
+def pooled_aps(clips, table):
+    """`{component: {"AP", "mAP"}}` of every clip joined into one pass.
+
+    Each column gets one AP over the rows of every clip, not the mean of
+    the per-clip AP: `clip_component_aps` of the one joined pass, with the
+    mean of its own `mean_skip_nan`. This is the own copy of
+    `Recognition.compute_global_AP`.
+    """
+    _check_table(table, len(table))
+    n = len(table)
+    targets = np.vstack([np.asarray(t, dtype=np.float64) for t, _ in clips]
+                        + [np.zeros((0, n))])
+    scores = np.vstack([np.asarray(s, dtype=np.float64) for _, s in clips]
+                       + [np.zeros((0, n))])
+    pooled = clip_component_aps(targets, scores, table)
+    return dict((component, {"AP": np.asarray(ap, dtype=np.float64),
+                             "mAP": fe.mean_skip_nan(ap)})
+               for component, ap in pooled.items())
+
+
+def _package_pass(clips, table, method, components=COMPONENTS):
+    """`{component: {"AP", "mAP"}}` from one `Recognition` pass: every clip
+    through `update` and `video_end`, then `method` ("compute_video_AP",
+    the per-clip pass, or "compute_global_AP", the pooled pass)."""
     for component in components:
         if component not in COMPONENTS:
-            # compute_video_AP("vt") calls sys.exit.
+            # compute_video_AP("vt") or compute_global_AP("vt") calls
+            # sys.exit.
             raise ValueError("component %r does not reach the package"
                              % (component,))
     m = recognition(table)
@@ -191,10 +214,21 @@ def package_scores(clips, table, components=COMPONENTS):
     out = {}
     for component in components:
         _check_table(m.bank, m.num_class)
-        got = m.compute_video_AP(component)
+        got = getattr(m, method)(component)
         out[component] = {"AP": np.asarray(got["AP"], dtype=np.float64),
                           "mAP": float(got["mAP"])}
     return out
+
+
+def package_pooled_scores(clips, table, components=COMPONENTS):
+    """`{component: {"AP", "mAP"}}` from `Recognition.compute_global_AP`:
+    the package's own pooled pass over every clip joined."""
+    return _package_pass(clips, table, "compute_global_AP", components)
+
+
+def package_scores(clips, table, components=COMPONENTS):
+    """`{component: {"AP", "mAP"}}` from `Recognition.compute_video_AP`."""
+    return _package_pass(clips, table, "compute_video_AP", components)
 
 
 def largest_difference(a, b):
@@ -306,10 +340,67 @@ def probe_scores(doc, frames, keys, scores, vocabulary, column, floor):
     return out
 
 
+# the fact predictor (interface C2)
+
+def fact_pair_scores(docs, fact_export, frames, vocabulary, column,
+                     floor=0.0):
+    """`{clip: scores}` of the class table, from the fact rows of
+    `te.fact_rows`: the same mapping as `probe_scores`, with the fact
+    predictor's own vocabulary and a floor of 0.0.
+
+    `frames` is `{clip: [(t, row)]}` of the learned export, the same
+    frame list that `truth` uses: row r of the result means frame r of
+    `frames[clip]`, whatever frames the fact export itself holds.
+    """
+    te.require_clips(fact_export, frames)
+    out = {}
+    for clip, clip_frames in frames.items():
+        doc = docs[clip]
+        keys, scores = te.fact_rows(doc, fact_export["clips"][clip],
+                                    fact_export["vocabulary"],
+                                    fact_export["num_objs"])
+        out[clip] = probe_scores(doc, clip_frames, keys, scores,
+                                 vocabulary, column, floor)
+    return out
+
+
+def fact_pair_block(docs, truth, split, classes, table, column, frames,
+                    fact_export):
+    """`{"test", "testval"}` package and own pair AP of the fact predictor
+    on `fact_export`, the layout of `te.read_fact_export`, per-clip and
+    pooled. `frames` is the learned export's frame list of each held clip,
+    the row order of `truth` (see `fact_pair_scores`)."""
+    held = split["test"] + split["val"]
+    scores = fact_pair_scores(docs, fact_export, frames,
+                              fact_export["vocabulary"], column)
+    aps = dict((c, clip_component_aps(truth[c], scores[c], table))
+               for c in held)
+    out = {}
+    for clipset in fe.CLIPSETS:
+        clips = fe.members(split, clipset)
+        pairs = [(truth[c], scores[c]) for c in clips]
+        package = package_scores(pairs, table)
+        own = mean_aps([aps[c] for c in clips])
+        diff = largest_difference(package, own)
+        pooled_package = package_pooled_scores(pairs, table)
+        pooled_own = pooled_aps(pairs, table)
+        pooled_diff = largest_difference(pooled_package, pooled_own)
+        out[clipset] = {
+            "package": package, "own": own,
+            "largest_difference": diff, "agree": diff <= TOLERANCE,
+            "pooled": {"package": pooled_package, "own": pooled_own,
+                      "largest_difference": pooled_diff,
+                      "agree": pooled_diff <= TOLERANCE}}
+    return out
+
+
 # the run
 
-def run_dataset(spec, out_dir):
-    """Score the six predictors on one rung and write `ivt_<name>.json`."""
+def run_dataset(spec, out_dir, fact_export=None):
+    """Score the six predictors on one rung and write `ivt_<name>.json`.
+    `fact_export`, a path in the layout of `te.read_fact_export`, adds the
+    `fact` key, pair AP from the fact rows. `fact_check` scores the
+    unchanged oracle of `spec["truth"]` by the same predictor."""
     import ivtmetrics
     import sklearn
     rung = fe.load_rung(spec)
@@ -360,8 +451,11 @@ def run_dataset(spec, out_dir):
             package = package_scores(pairs, table)
             own = mean_aps([aps[predictor][c] for c in clips])
             diff = largest_difference(package, own)
+            pooled_package = package_pooled_scores(pairs, table)
+            pooled_own = pooled_aps(pairs, table)
+            pooled_diff = largest_difference(pooled_package, pooled_own)
             if predictor in NAMELESS:
-                for scored in (package, own):
+                for scored in (package, own, pooled_package, pooled_own):
                     for component in WITH_PREDICATE:
                         scored[component] = {"AP": None, "mAP": None}
             rows_out.append({
@@ -369,7 +463,10 @@ def run_dataset(spec, out_dir):
                 "n_clips": len(clips),
                 "n_frames": int(sum(len(frames[c]) for c in clips)),
                 "package": package, "own": own,
-                "largest_difference": diff, "agree": diff <= TOLERANCE})
+                "largest_difference": diff, "agree": diff <= TOLERANCE,
+                "pooled": {"package": pooled_package, "own": pooled_own,
+                          "largest_difference": pooled_diff,
+                          "agree": pooled_diff <= TOLERANCE}})
     perfect = [r for r in rows_out if r["predictor"] == "perfect"]
     metrics = {
         "dataset": name,
@@ -385,9 +482,24 @@ def run_dataset(spec, out_dir):
         "clips": dict((k, len(v)) for k, v in split.items()),
         "self_check": all(abs(r["own"][comp]["mAP"] - 1.0) <= TOLERANCE
                           for r in perfect for comp in COMPONENTS),
-        "agree": all(r["agree"] for r in rows_out),
+        "agree": all(r["agree"] and r["pooled"]["agree"] for r in rows_out),
         "rows": rows_out,
     }
+    if fact_export:
+        from planner import oracle_source
+        metrics["fact"] = fact_pair_block(
+            docs, truth, split, classes, table, column, frames,
+            te.read_fact_export(fact_export))
+        check_path = os.path.join(out_dir, "oracle_check_%s.npz" % name)
+        oracle_source.build(spec["truth"], spec["export"], check_path,
+                            num_objs=rung["export"]["N"])
+        metrics["fact_check"] = fact_pair_block(
+            docs, truth, split, classes, table, column, frames,
+            te.read_fact_export(check_path))
+        metrics["agree"] = metrics["agree"] and all(
+            b["agree"] and b["pooled"]["agree"]
+            for key in ("fact", "fact_check")
+            for b in metrics[key].values())
     if not os.path.isdir(out_dir):
         os.makedirs(out_dir)
     with open(os.path.join(out_dir, "ivt_%s.json" % name), "w") as f:
@@ -397,10 +509,11 @@ def run_dataset(spec, out_dir):
 
 
 def markdown_table(out_dir):
-    """One table: the package mAP of each component, test clips first."""
+    """One table: the package mAP of each component, test clips first, with
+    the pooled value of `it` beside the per-clip value."""
     out = ["| dataset | clips | predictor | " + " | ".join(COMPONENTS)
-           + " | largest difference |",
-           "|---|---|---|" + "---|" * len(COMPONENTS) + "---|"]
+           + " | it pooled | largest difference |",
+           "|---|---|---|" + "---|" * len(COMPONENTS) + "---|---|"]
     for clipset in fe.CLIPSETS:
         for name in te.LADDER:
             path = os.path.join(out_dir, "ivt_%s.json" % name)
@@ -414,10 +527,13 @@ def markdown_table(out_dir):
                 cells = ["n/a" if r["package"][c]["mAP"] is None
                          else "%.4f" % r["package"][c]["mAP"]
                          for c in COMPONENTS]
+                pooled = (r.get("pooled") or {}).get("package", {}).get("it")
+                pooled_it = None if pooled is None else pooled["mAP"]
                 diff = r["largest_difference"]
-                out.append("| %s | %s | %s | %s | %s |" % (
+                out.append("| %s | %s | %s | %s | %s | %s |" % (
                     te.LABELS[name], clipset, r["predictor"],
                     " | ".join(cells),
+                    "n/a" if pooled_it is None else "%.4f" % pooled_it,
                     "inf" if diff is None else "%.1e" % diff))
     if len(out) == 2:
         raise SystemExit("no ivt_<dataset>.json in %s" % out_dir)
@@ -434,15 +550,20 @@ def main(argv=None):
     ap.add_argument("--export", help="a learned export; needs --run")
     ap.add_argument("--run", help="the training run folder of --export")
     ap.add_argument("--truth", help="a truth folder instead of the default")
+    ap.add_argument("--fact-export",
+                    help="a fact-space export, the layout of "
+                    "te.read_fact_export; needs --run")
     args = ap.parse_args(argv)
     if args.tables:
         print(markdown_table(args.out))
         return 0
     if not args.dataset:
         ap.error("--dataset is necessary to score a rung")
+    if args.fact_export and not args.run:
+        ap.error("--fact-export needs --run")
     spec = te.dataset_spec(args.dataset, export=args.export, run=args.run,
                            truth=args.truth)
-    metrics = run_dataset(spec, args.out)
+    metrics = run_dataset(spec, args.out, fact_export=args.fact_export)
     for r in metrics["rows"]:
         print("%-4s %-8s %-10s %s  diff %.1e" % (
             te.LABELS[args.dataset], r["clips"], r["predictor"],

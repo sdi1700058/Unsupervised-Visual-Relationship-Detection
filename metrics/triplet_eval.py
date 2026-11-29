@@ -66,7 +66,8 @@ LABELS = {"se": "SE", "kit": "KIT", "havid": "HAV", "vidvrd": "VRD"}
 # The ways to name the FOSAE relations. m1 is the many-to-one map (Johnson
 # 2007): m1_cv fits it on the train clips, m1_fit on the test clips.
 # fosae_names keeps the names pred_<p>. These strings are JSON keys.
-ROUTES = ("ridge", "m1_cv", "m1_fit", "one_to_one", "fosae_names")
+ROUTES = ("ridge", "m1_cv", "m1_fit", "one_to_one", "jaccard_1to1",
+          "fosae_names")
 PREDICTORS = ("perfect", "frequency") + ROUTES
 CLIPSETS = ("test", "testval")   # test clips, and test plus validation clips
 TOP_K = 10           # predicates of each pair in the frequency predictor
@@ -327,24 +328,33 @@ def read_split(path):
     return {"train": train, "val": val, "test": test}
 
 
+def cut_by_frame(frame_ids, arrays):
+    """`{clip: {"frames": ..., name: array[index], ...}}`: every array of
+    `arrays` (a dict of name to a row-aligned array) cut into clips by
+    `frame_ids` ("clip/frame"), each clip in frame order."""
+    rows = defaultdict(list)
+    for row, fid in enumerate(frame_ids):
+        clip, frame = str(fid).rsplit("/", 1)
+        rows[clip].append((int(frame), row))
+    clips = {}
+    for clip, pairs in rows.items():
+        pairs.sort()
+        index = np.array([r for _, r in pairs], dtype=int)
+        clip_out = {"frames": np.array([t for t, _ in pairs], dtype=int)}
+        for name, array in arrays.items():
+            clip_out[name] = array[index]
+        clips[clip] = clip_out
+    return clips
+
+
 def read_export(path):
     """`{"model_name", "P", "N", "clips"}` of one export. `clips[c]` holds
     `frames` and the rows of `latents`, `bindings` and `gt_boxes`, in frame
     order. `N` is the slot count, read from `gt_boxes`."""
     z = np.load(path)
-    rows = defaultdict(list)
-    for row, fid in enumerate(z["frame_ids"]):
-        clip, frame = str(fid).rsplit("/", 1)
-        rows[clip].append((int(frame), row))
-    latents, bindings, boxes = z["latents"], z["bindings"], z["gt_boxes"]
-    clips = {}
-    for clip, pairs in rows.items():
-        pairs.sort()
-        index = np.array([r for _, r in pairs], dtype=int)
-        clips[clip] = {"frames": np.array([t for t, _ in pairs], dtype=int),
-                       "latents": latents[index],
-                       "bindings": bindings[index],
-                       "gt_boxes": boxes[index]}
+    clips = cut_by_frame(z["frame_ids"], {"latents": z["latents"],
+                                          "bindings": z["bindings"],
+                                          "gt_boxes": z["gt_boxes"]})
     return {"model_name": str(z["model_name"]), "P": int(z["P"]),
             "N": int(np.asarray(z["gt_boxes"]).shape[1]), "clips": clips}
 
@@ -431,16 +441,13 @@ def relation_counts(latents, bindings, num_preds, num_slots):
     return out
 
 
-def probe_rows(doc, clip, num_preds, vocabulary, num_slots):
-    """`(keys, X, Y)`: one row for each frame t and each ordered pair of
-    slots whose tracks have a box at t. `keys[i]` is `(t, subject tid, object
-    tid)`, `X` holds the relation counts and `Y` the true names (None when
-    `vocabulary` is None)."""
+def slot_pair_rows(doc, clip, num_slots):
+    """Yield `(i, t, sa, sb, subject tid, object tid)` for each frame row
+    `i` (absolute frame `t`) and each ordered pair of distinct slots whose
+    tracks both have a box at `t`. The shared rule of `probe_rows` and
+    `fact_rows`."""
     track = track_of_slot(doc, num_slots)
     frames = _boxes_per_frame(doc)
-    counts = relation_counts(clip["latents"], clip["bindings"], num_preds,
-                             num_slots)
-    keys, rows = [], []
     for i, t in enumerate(clip["frames"]):
         t = int(t)
         if t >= len(frames):
@@ -451,8 +458,20 @@ def probe_rows(doc, clip, num_preds, vocabulary, num_slots):
                     continue
                 if track[sa] not in frames[t] or track[sb] not in frames[t]:
                     continue
-                keys.append((t, track[sa], track[sb]))
-                rows.append(counts[i, sa, sb])
+                yield i, t, sa, sb, track[sa], track[sb]
+
+
+def probe_rows(doc, clip, num_preds, vocabulary, num_slots):
+    """`(keys, X, Y)`: one row for each frame t and each ordered pair of
+    slots whose tracks have a box at t. `keys[i]` is `(t, subject tid, object
+    tid)`, `X` holds the relation counts and `Y` the true names (None when
+    `vocabulary` is None)."""
+    counts = relation_counts(clip["latents"], clip["bindings"], num_preds,
+                             num_slots)
+    keys, rows = [], []
+    for i, t, sa, sb, s_tid, o_tid in slot_pair_rows(doc, clip, num_slots):
+        keys.append((t, s_tid, o_tid))
+        rows.append(counts[i, sa, sb])
     X = np.array(rows, dtype=np.float64).reshape(len(keys), num_preds)
     if vocabulary is None:
         return keys, X, None
@@ -539,6 +558,30 @@ def one_to_one_assignment(counts, labels):
     return names, agreement
 
 
+def jaccard_assignment(counts, labels):
+    """`(names, agreement)`: the one-to-one map of the largest total Jaccard
+    index (the report of 15/09, Hungarian method). `agreement` holds the
+    Jaccard index of each match. A predicate with no partner, or with
+    Jaccard 0 to its partner, gets -1."""
+    from scipy.optimize import linear_sum_assignment
+    on = (np.asarray(counts) > 0).astype(np.float64)
+    labels = np.asarray(labels, dtype=np.float64)
+    together = on.T.dot(labels)
+    on_count = on.sum(axis=0)
+    label_count = labels.sum(axis=0)
+    union = on_count[:, None] + label_count[None, :] - together
+    jaccard = np.divide(together, union, out=np.zeros_like(together),
+                        where=union > 0)
+    names = np.full(on.shape[1], -1, dtype=int)
+    agreement = np.zeros(on.shape[1])
+    rows, cols = linear_sum_assignment(-jaccard)
+    for p, v in zip(rows, cols):
+        if jaccard[p, v] > 0:
+            names[p] = int(v)
+            agreement[p] = jaccard[p, v]
+    return names, agreement
+
+
 def probe_matrices(docs, export, clips, vocabulary):
     """`(X, Y, clip_of_row)` of the probe rows of `clips`, in clip order."""
     P, N = export["P"], export["N"]
@@ -578,6 +621,8 @@ def readout_scores(route, train, held, n_test, alpha=RIDGE_ALPHA):
         names, agreement = one_to_one(held[0][:n_test], held[1][:n_test])
     elif route == "one_to_one":
         names, agreement = one_to_one_assignment(train[0], train[1])
+    elif route == "jaccard_1to1":
+        names, agreement = jaccard_assignment(train[0], train[1])
     else:
         raise ValueError("unknown route %r" % (route,))
     scores, thresholds = one_to_one_scores(held[0], names, agreement, n_names)
@@ -673,6 +718,86 @@ def probe_predictions(docs, export, split, vocabulary, route,
     return predictions, diagnostics
 
 
+# the fact predictor (interface C2)
+
+def read_fact_export(path):
+    """`{"vocabulary", "num_objs", "clips"}` of one fact-space export: the
+    layout of `planner/oracle_source.py` (`oracle_rows`), one bit for each
+    frame, ordered slot pair and predicate. `clips[c]` holds `frames` and
+    the rows of `latents`, in frame order. A `latents` width that does not
+    match `num_objs` and the predicate count stops the run."""
+    z = np.load(path)
+    num_objs = int(z["num_objs"])
+    vocab = [str(p) for p in z["predicates"]]
+    width = num_objs * (num_objs - 1) * len(vocab)
+    got = int(np.asarray(z["latents"]).shape[1])
+    if got != width:
+        raise SystemExit(
+            "%s: latents has %d columns, expected %d objects, %d - 1 "
+            "objects and %d predicates to give %d"
+            % (path, got, num_objs, num_objs, len(vocab), width))
+    clips = cut_by_frame(z["frame_ids"], {"latents": z["latents"]})
+    return {"vocabulary": vocab, "num_objs": num_objs, "clips": clips}
+
+
+def require_clips(export, clips):
+    """Stop with `SystemExit` when a clip of `clips` is absent from
+    `export["clips"]`, the method of `fe.load_rung` for a learned export."""
+    missing = sorted(c for c in clips if c not in export["clips"])
+    if missing:
+        raise SystemExit("the export holds no clip %r" % missing[0])
+
+
+def fact_rows(doc, clip, vocab, num_objs):
+    """`(keys, scores)`: the fact rows of one clip, the rule of
+    `probe_rows`. `scores[i, v]` is 1.0 when predicate `v` holds on the
+    ordered slot pair of row `i`, else 0.0."""
+    from planner.relation_oracle import _pair_index
+    pairs = _pair_index(num_objs)
+    keys, bits = [], []
+    for i, t, sa, sb, s_tid, o_tid in slot_pair_rows(doc, clip, num_objs):
+        keys.append((t, s_tid, o_tid))
+        lo = pairs[(sa, sb)] * len(vocab)
+        bits.append(clip["latents"][i][lo:lo + len(vocab)])
+    scores = np.array(bits, dtype=np.float64).reshape(len(keys), len(vocab))
+    return keys, scores
+
+
+def fact_predictions(docs, export, clips, max_per_video=TOP_RETURNS):
+    """`{clip: predictions}` of the fact predictor (random-baselines design
+    section 4): predicate v is on at a row when its bit is 1, score 1.0,
+    threshold 0.5."""
+    require_clips(export, clips)
+    vocab, num_objs = export["vocabulary"], export["num_objs"]
+    thresholds = np.full(len(vocab), 0.5)
+    out = {}
+    for clip in clips:
+        keys, scores = fact_rows(docs[clip], export["clips"][clip], vocab,
+                                 num_objs)
+        out[clip] = frames_to_instances(docs[clip], keys, scores,
+                                        thresholds, vocab, max_per_video)
+    return out
+
+
+def fact_block(docs, truth, split, evaluate, export):
+    """`{"test", "testval"}` official score of the fact predictor on
+    `export`, the layout of `read_fact_export`. `n_clips` counts only the
+    clips with a true instance, the convention of `run_dataset`'s rows."""
+    held = split["test"] + split["val"]
+    predictions = fact_predictions(docs, export, held)
+    out = {}
+    for clipset in CLIPSETS:
+        members = split["test"] if clipset == "test" else held
+        gt = dict((c, truth[c]) for c in members)
+        scored = [c for c in members if gt[c]]
+        pred = dict((c, predictions.get(c, [])) for c in members)
+        out[clipset] = {"official": score(evaluate, gt, pred,
+                                          top_returns=TOP_RETURNS),
+                        "n_clips": len(scored),
+                        "n_instances": sum(len(gt[c]) for c in members)}
+    return out
+
+
 # files and the run
 
 OFFICIAL_KEYS = ("mAP", "R@50", "R@100", "P@1", "P@5", "P@10")
@@ -723,10 +848,13 @@ def _rel(path):
     return os.path.relpath(os.path.abspath(path), ROOT)
 
 
-def run_dataset(spec, out_dir, official, crosscheck=None):
+def run_dataset(spec, out_dir, official, crosscheck=None,
+                fact_export_path=None):
     """Score every predictor on one dataset, write the prediction files and
     `metrics_<name>.json` into `out_dir`, and return the metrics. `official`
-    and `crosscheck` come from `pinned_evaluator`."""
+    and `crosscheck` come from `pinned_evaluator`. `fact_export_path`, the
+    layout of `read_fact_export`, adds the `fact` key, and `fact_check`
+    scores the unchanged oracle of `spec["truth"]` by the same predictor."""
     name = spec["name"]
     split = read_split(spec["split"])
     export = read_export(spec["export"])
@@ -879,6 +1007,15 @@ def run_dataset(spec, out_dir, official, crosscheck=None):
         "choice_b": choice,
         "rows": rows,
     }
+    if fact_export_path:
+        from planner import oracle_source
+        metrics["fact"] = fact_block(docs, truth, split, evaluate,
+                                     read_fact_export(fact_export_path))
+        check_path = os.path.join(out_dir, "oracle_check_%s.npz" % name)
+        oracle_source.build(spec["truth"], spec["export"], check_path,
+                            num_objs=export["N"])
+        metrics["fact_check"] = fact_block(docs, truth, split, evaluate,
+                                           read_fact_export(check_path))
     with open(os.path.join(out_dir, "metrics_%s.json" % name), "w") as f:
         json.dump(metrics, f, indent=1, sort_keys=True)
     return metrics
@@ -1005,13 +1142,15 @@ def markdown_tables(out_dir):
 
 COLORS = {"perfect": "#52514e", "frequency": "#2a78d6", "ridge": "#eb6834",
           "m1_cv": "#1baf7a", "m1_fit": "#eda100", "one_to_one": "#e87ba4",
-          "fosae_names": "#4a3aa7"}
+          "jaccard_1to1": "#17a4b3", "fosae_names": "#4a3aa7"}
 MARKERS = {"perfect": "D", "frequency": "s", "ridge": "o", "m1_cv": "^",
-           "m1_fit": "v", "one_to_one": "P", "fosae_names": "X"}
+           "m1_fit": "v", "one_to_one": "P", "jaccard_1to1": "h",
+           "fosae_names": "X"}
 NAMES = {"perfect": "perfect, cut 200", "frequency": "frequency, no vision",
          "ridge": "probe, ridge readout", "m1_cv": "M-1, fit on train",
          "m1_fit": "M-1, fit on test clips",
          "one_to_one": "one-to-one, Hungarian",
+         "jaccard_1to1": "one-to-one, Jaccard (15/09)",
          "fosae_names": "FOSAE names pred_p"}
 
 
@@ -1140,6 +1279,9 @@ def main(argv=None):
     ap.add_argument("--export", help="a learned export; needs --run")
     ap.add_argument("--run", help="the training run folder of --export")
     ap.add_argument("--truth", help="a truth folder instead of the default")
+    ap.add_argument("--fact-export",
+                    help="a fact-space export, the layout of "
+                    "read_fact_export; needs --run")
     args = ap.parse_args(argv)
     if args.figures:
         for path in figures(args.out, args.figures):
@@ -1150,11 +1292,14 @@ def main(argv=None):
         return 0
     if not args.dataset:
         ap.error("--dataset is necessary to score a rung")
+    if args.fact_export and not args.run:
+        ap.error("--fact-export needs --run")
     official = pinned_evaluator(OFFICIAL)
     crosscheck = pinned_evaluator(CROSSCHECK)
     spec = dataset_spec(args.dataset, export=args.export, run=args.run,
                         truth=args.truth)
-    metrics = run_dataset(spec, args.out, official, crosscheck)
+    metrics = run_dataset(spec, args.out, official, crosscheck,
+                          fact_export_path=args.fact_export)
     for row in metrics["rows"]:
         o = row["official"]
         print("%-4s %-8s %-10s mAP %.4f  R@50 %.4f  R@100 %.4f  P@1 %.4f  "

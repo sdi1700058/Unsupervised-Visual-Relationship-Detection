@@ -23,6 +23,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from metrics import frame_eval as fe                             # noqa: E402
 from metrics import ivt_eval as ie                              # noqa: E402
 from metrics import triplet_eval as te                          # noqa: E402
 from tests.test_triplet_eval import _doc, _toy_rung              # noqa: E402
@@ -109,6 +110,36 @@ class TestOwnCopy(unittest.TestCase):
         self.assertGreater(ie.largest_difference(a, b), 0.0)
         c = ie.own_scores([CLIP_B], TABLE)
         self.assertEqual(ie.largest_difference(a, c), float("inf"))
+
+
+class TestPooledAP(unittest.TestCase):
+    """The pooled AP joins the rows of every clip before it scores a column.
+    Clip A and clip B each hold a different share of the positive class, so
+    the pooled AP differs from the mean of the per-clip AP (interface C5).
+    """
+
+    def test_pooled_ap_differs_from_the_mean_of_per_clip_ap(self):
+        clips = [CLIP_A, CLIP_B]
+        per_clip_mean = ie.own_scores(clips, TABLE)["ivt"]["mAP"]
+        pooled = ie.pooled_aps(clips, TABLE)["ivt"]
+        targets_all = np.vstack([t for t, _ in clips])
+        scores_all = np.vstack([s for _, s in clips])
+        by_hand = [fe.average_precision(targets_all[:, k], scores_all[:, k])
+                  for k in range(len(TABLE))]
+        self.assertNotAlmostEqual(pooled["mAP"], per_clip_mean, places=6)
+        np.testing.assert_allclose(pooled["AP"], by_hand, atol=1e-12)
+        self.assertAlmostEqual(pooled["mAP"], float(np.nanmean(by_hand)),
+                               places=12)
+
+    @NEED_IVT
+    def test_pooled_ap_agrees_with_compute_global_ap(self):
+        clips = [CLIP_A, CLIP_B]
+        own = ie.pooled_aps(clips, TABLE)
+        package = ie.package_pooled_scores(clips, TABLE)
+        self.assertLessEqual(ie.largest_difference(package, own),
+                             ie.TOLERANCE)
+        self.assertAlmostEqual(package["ivt"]["mAP"], 0.5462962962962963,
+                               places=12)
 
 
 @NEED_IVT
@@ -328,10 +359,24 @@ class TestRunDataset(unittest.TestCase):
     def test_both_readouts_find_on_and_miss_in(self):
         # "on" ranks its 4 frames first: AP 1. "in" has one score on
         # every frame: AP 3/10. The mean is 0.65.
-        for route in ("ridge", "m1_cv", "m1_fit", "one_to_one"):
+        for route in ("ridge", "m1_cv", "m1_fit", "one_to_one",
+                      "jaccard_1to1"):
             got = self.row("test", route)["package"]["ivt"]
             np.testing.assert_allclose(got["AP"], [0.3, 1.0], atol=1e-12)
             self.assertAlmostEqual(got["mAP"], 0.65, places=12)
+
+    def test_jaccard_1to1_is_a_route_and_the_old_routes_keep_their_values(
+            self):
+        self.assertIn("jaccard_1to1", ie.ROUTES)
+        with open(os.path.join(self.out, "ivt_se.json")) as f:
+            m = json.load(f)
+        predictors = set(r["predictor"] for r in m["rows"])
+        self.assertIn("jaccard_1to1", predictors)
+        for predictor in ("ridge", "m1_cv", "m1_fit", "one_to_one"):
+            row = [r for r in m["rows"]
+                  if r["clips"] == "test" and r["predictor"] == predictor][0]
+            self.assertAlmostEqual(row["package"]["ivt"]["mAP"], 0.65,
+                                   places=12, msg=predictor)
 
     def test_the_routes_with_no_name_have_no_predicate_component(self):
         for predictor in ("presence", "fosae_any"):
@@ -356,6 +401,21 @@ class TestRunDataset(unittest.TestCase):
         self.assertTrue(self.metrics["agree"])
         self.assertEqual(len(self.metrics["rows"]), 2 * len(ie.PREDICTORS))
 
+    def test_each_row_holds_a_pooled_value_that_agrees(self):
+        for r in self.metrics["rows"]:
+            self.assertIn("pooled", r)
+            self.assertTrue(r["pooled"]["agree"], r["predictor"])
+            self.assertLessEqual(r["pooled"]["largest_difference"],
+                                 ie.TOLERANCE, r["predictor"])
+
+    def test_the_per_clip_value_does_not_move_when_pooled_is_added(self):
+        # perfect scores every class at 1.0 on both the per-clip and the
+        # pooled pass: the per-clip value has not changed.
+        row = self.row("test", "perfect")
+        for component in ie.COMPONENTS:
+            self.assertEqual(row["package"][component]["mAP"], 1.0)
+            self.assertEqual(row["pooled"]["package"][component]["mAP"], 1.0)
+
     def test_the_metrics_file_records_the_run(self):
         with open(os.path.join(self.out, "ivt_se.json")) as f:
             m = json.load(f)
@@ -369,6 +429,17 @@ class TestRunDataset(unittest.TestCase):
         text = ie.markdown_table(self.out)
         self.assertIn("| SE | test | perfect | 1.0000 | 1.0000 |", text)
         self.assertIn("| SE | testval | ridge | 0.6500 |", text)
+
+    def test_the_table_shows_the_pooled_it_value(self):
+        text = ie.markdown_table(self.out)
+        self.assertIn("it pooled", text)
+        with open(os.path.join(self.out, "ivt_se.json")) as f:
+            m = json.load(f)
+        row = [r for r in m["rows"]
+              if r["clips"] == "test" and r["predictor"] == "perfect"][0]
+        pooled_it = row["pooled"]["package"]["it"]["mAP"]
+        self.assertEqual(pooled_it, 1.0)
+        self.assertIn("%.4f |" % pooled_it, text)
 
 
 @NEED_IVT
@@ -405,6 +476,100 @@ class TestReadoutRoutes(unittest.TestCase):
         _, scores = ie.readout_rows(self.rung, ["in", "on"], "m1_fit")["s1"]
         self.assertEqual(scores[:, 0].max(), 0.0)
         self.assertEqual(scores[:, 1].max(), 1.0)
+
+
+# the fact predictor (interface C2)
+
+def _ivt_fact_export(root, clips, n_frames=10, num_objs=3,
+                     vocab=("in", "on")):
+    """A fact-space export matching the two relations of `_ivt_rung`:
+    (hand, on, cup) at frames [2, 6), (cup, in, hand) at frames [6, 9)."""
+    from planner.relation_oracle import _pair_index
+    pairs = _pair_index(num_objs)
+    width = len(pairs) * len(vocab)
+    latents = np.zeros((n_frames, width), dtype=np.int8)
+    v_on, v_in = vocab.index("on"), vocab.index("in")
+    latents[2:6, pairs[(0, 1)] * len(vocab) + v_on] = 1
+    latents[6:9, pairs[(1, 0)] * len(vocab) + v_in] = 1
+    ids, lat = [], []
+    for clip in clips:
+        ids += ["%s/%06d" % (clip, t) for t in range(n_frames)]
+        lat.append(latents)
+    path = os.path.join(root, "fact.npz")
+    np.savez(path, latents=np.vstack(lat), frame_ids=np.array(ids),
+             predicates=np.array(vocab), num_objs=num_objs)
+    return path
+
+
+@NEED_IVT
+class TestFactPairAP(unittest.TestCase):
+    """`--fact-export`, the same option as `triplet_eval`: pair AP from the
+    fact rows, beside the unchanged predictor rows."""
+
+    def test_fact_and_fact_check_reach_the_perfect_ceiling(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        spec = _ivt_rung(tmp)
+        path = _ivt_fact_export(tmp, ["s1", "v1"])
+        out = os.path.join(tmp, "out")
+        metrics = ie.run_dataset(spec, out, fact_export=path)
+        for key in ("fact", "fact_check"):
+            self.assertIn(key, metrics)
+            for clipset in ("test", "testval"):
+                self.assertAlmostEqual(
+                    metrics[key][clipset]["own"]["it"]["mAP"], 1.0,
+                    places=12, msg=(key, clipset))
+        # the old predictor rows keep their values
+        self.assertEqual(self.row(metrics, "test", "perfect")
+                         ["package"]["ivt"]["mAP"], 1.0)
+
+    def test_fact_pair_scores_use_the_learned_export_frames_not_the_facts(
+            self):
+        # fix round 1, T2-m: a fact export that covers fewer frames than
+        # the learned export must not shift the output rows. Row r of
+        # the score matrix must mean frame r of the learned export, the
+        # same row r that "truth" uses, whatever frames the fact export
+        # itself holds.
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        spec = _ivt_rung(tmp)
+        rung = fe.load_rung(spec)
+        docs, split = rung["docs"], rung["split"]
+        held = split["test"] + split["val"]
+        frames = dict(
+            (c, fe.clip_frames(docs[c], rung["export"]["clips"][c]))
+            for c in held)
+        self.assertEqual(len(frames["s1"]), 10)
+
+        from planner.relation_oracle import _pair_index
+        pairs = _pair_index(3)
+        vocab = ("in", "on")
+        # only frames [2, 6), fewer than the learned export's 10 frames.
+        latents = np.zeros((4, len(pairs) * len(vocab)), dtype=np.int8)
+        latents[:, pairs[(0, 1)] * len(vocab) + vocab.index("on")] = 1
+        ids, lat = [], []
+        for clip in held:
+            ids += ["%s/%06d" % (clip, t) for t in range(2, 6)]
+            lat.append(latents)
+        path = os.path.join(tmp, "short_fact.npz")
+        np.savez(path, latents=np.vstack(lat), frame_ids=np.array(ids),
+                predicates=np.array(vocab), num_objs=3)
+        fact_export = te.read_fact_export(path)
+
+        classes = ie.class_list(docs)
+        column = dict((c, k) for k, c in enumerate(classes))
+        scores = ie.fact_pair_scores(docs, fact_export, frames,
+                                     fact_export["vocabulary"], column)
+        on_col = column[("hand", "on", "cup")]
+        self.assertEqual(scores["s1"].shape[0], 10)
+        self.assertTrue(
+            (scores["s1"][[0, 1, 6, 7, 8, 9], on_col] == 0.0).all())
+        self.assertTrue((scores["s1"][2:6, on_col] > 0.0).all())
+
+    @staticmethod
+    def row(metrics, clipset, predictor):
+        return [r for r in metrics["rows"] if r["clips"] == clipset
+                and r["predictor"] == predictor][0]
 
 
 class TestCommandLine(unittest.TestCase):
