@@ -523,6 +523,49 @@ class TestFactPairAP(unittest.TestCase):
         self.assertEqual(self.row(metrics, "test", "perfect")
                          ["package"]["ivt"]["mAP"], 1.0)
 
+    def test_fact_pair_scores_use_the_learned_export_frames_not_the_facts(
+            self):
+        # fix round 1, T2-m: a fact export that covers fewer frames than
+        # the learned export must not shift the output rows. Row r of
+        # the score matrix must mean frame r of the learned export, the
+        # same row r that "truth" uses, whatever frames the fact export
+        # itself holds.
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        spec = _ivt_rung(tmp)
+        rung = fe.load_rung(spec)
+        docs, split = rung["docs"], rung["split"]
+        held = split["test"] + split["val"]
+        frames = dict(
+            (c, fe.clip_frames(docs[c], rung["export"]["clips"][c]))
+            for c in held)
+        self.assertEqual(len(frames["s1"]), 10)
+
+        from planner.relation_oracle import _pair_index
+        pairs = _pair_index(3)
+        vocab = ("in", "on")
+        # only frames [2, 6), fewer than the learned export's 10 frames.
+        latents = np.zeros((4, len(pairs) * len(vocab)), dtype=np.int8)
+        latents[:, pairs[(0, 1)] * len(vocab) + vocab.index("on")] = 1
+        ids, lat = [], []
+        for clip in held:
+            ids += ["%s/%06d" % (clip, t) for t in range(2, 6)]
+            lat.append(latents)
+        path = os.path.join(tmp, "short_fact.npz")
+        np.savez(path, latents=np.vstack(lat), frame_ids=np.array(ids),
+                predicates=np.array(vocab), num_objs=3)
+        fact_export = te.read_fact_export(path)
+
+        classes = ie.class_list(docs)
+        column = dict((c, k) for k, c in enumerate(classes))
+        scores = ie.fact_pair_scores(docs, fact_export, frames,
+                                     fact_export["vocabulary"], column)
+        on_col = column[("hand", "on", "cup")]
+        self.assertEqual(scores["s1"].shape[0], 10)
+        self.assertTrue(
+            (scores["s1"][[0, 1, 6, 7, 8, 9], on_col] == 0.0).all())
+        self.assertTrue((scores["s1"][2:6, on_col] > 0.0).all())
+
     @staticmethod
     def row(metrics, clipset, predictor):
         return [r for r in metrics["rows"] if r["clips"] == clipset

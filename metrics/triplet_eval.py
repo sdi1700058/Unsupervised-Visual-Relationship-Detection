@@ -328,24 +328,33 @@ def read_split(path):
     return {"train": train, "val": val, "test": test}
 
 
+def cut_by_frame(frame_ids, arrays):
+    """`{clip: {"frames": ..., name: array[index], ...}}`: every array of
+    `arrays` (a dict of name to a row-aligned array) cut into clips by
+    `frame_ids` ("clip/frame"), each clip in frame order."""
+    rows = defaultdict(list)
+    for row, fid in enumerate(frame_ids):
+        clip, frame = str(fid).rsplit("/", 1)
+        rows[clip].append((int(frame), row))
+    clips = {}
+    for clip, pairs in rows.items():
+        pairs.sort()
+        index = np.array([r for _, r in pairs], dtype=int)
+        clip_out = {"frames": np.array([t for t, _ in pairs], dtype=int)}
+        for name, array in arrays.items():
+            clip_out[name] = array[index]
+        clips[clip] = clip_out
+    return clips
+
+
 def read_export(path):
     """`{"model_name", "P", "N", "clips"}` of one export. `clips[c]` holds
     `frames` and the rows of `latents`, `bindings` and `gt_boxes`, in frame
     order. `N` is the slot count, read from `gt_boxes`."""
     z = np.load(path)
-    rows = defaultdict(list)
-    for row, fid in enumerate(z["frame_ids"]):
-        clip, frame = str(fid).rsplit("/", 1)
-        rows[clip].append((int(frame), row))
-    latents, bindings, boxes = z["latents"], z["bindings"], z["gt_boxes"]
-    clips = {}
-    for clip, pairs in rows.items():
-        pairs.sort()
-        index = np.array([r for _, r in pairs], dtype=int)
-        clips[clip] = {"frames": np.array([t for t, _ in pairs], dtype=int),
-                       "latents": latents[index],
-                       "bindings": bindings[index],
-                       "gt_boxes": boxes[index]}
+    clips = cut_by_frame(z["frame_ids"], {"latents": z["latents"],
+                                          "bindings": z["bindings"],
+                                          "gt_boxes": z["gt_boxes"]})
     return {"model_name": str(z["model_name"]), "P": int(z["P"]),
             "N": int(np.asarray(z["gt_boxes"]).shape[1]), "clips": clips}
 
@@ -432,16 +441,13 @@ def relation_counts(latents, bindings, num_preds, num_slots):
     return out
 
 
-def probe_rows(doc, clip, num_preds, vocabulary, num_slots):
-    """`(keys, X, Y)`: one row for each frame t and each ordered pair of
-    slots whose tracks have a box at t. `keys[i]` is `(t, subject tid, object
-    tid)`, `X` holds the relation counts and `Y` the true names (None when
-    `vocabulary` is None)."""
+def slot_pair_rows(doc, clip, num_slots):
+    """Yield `(i, t, sa, sb, subject tid, object tid)` for each frame row
+    `i` (absolute frame `t`) and each ordered pair of distinct slots whose
+    tracks both have a box at `t`. The shared rule of `probe_rows` and
+    `fact_rows`."""
     track = track_of_slot(doc, num_slots)
     frames = _boxes_per_frame(doc)
-    counts = relation_counts(clip["latents"], clip["bindings"], num_preds,
-                             num_slots)
-    keys, rows = [], []
     for i, t in enumerate(clip["frames"]):
         t = int(t)
         if t >= len(frames):
@@ -452,8 +458,20 @@ def probe_rows(doc, clip, num_preds, vocabulary, num_slots):
                     continue
                 if track[sa] not in frames[t] or track[sb] not in frames[t]:
                     continue
-                keys.append((t, track[sa], track[sb]))
-                rows.append(counts[i, sa, sb])
+                yield i, t, sa, sb, track[sa], track[sb]
+
+
+def probe_rows(doc, clip, num_preds, vocabulary, num_slots):
+    """`(keys, X, Y)`: one row for each frame t and each ordered pair of
+    slots whose tracks have a box at t. `keys[i]` is `(t, subject tid, object
+    tid)`, `X` holds the relation counts and `Y` the true names (None when
+    `vocabulary` is None)."""
+    counts = relation_counts(clip["latents"], clip["bindings"], num_preds,
+                             num_slots)
+    keys, rows = [], []
+    for i, t, sa, sb, s_tid, o_tid in slot_pair_rows(doc, clip, num_slots):
+        keys.append((t, s_tid, o_tid))
+        rows.append(counts[i, sa, sb])
     X = np.array(rows, dtype=np.float64).reshape(len(keys), num_preds)
     if vocabulary is None:
         return keys, X, None
@@ -706,21 +724,28 @@ def read_fact_export(path):
     """`{"vocabulary", "num_objs", "clips"}` of one fact-space export: the
     layout of `planner/oracle_source.py` (`oracle_rows`), one bit for each
     frame, ordered slot pair and predicate. `clips[c]` holds `frames` and
-    the rows of `latents`, in frame order."""
+    the rows of `latents`, in frame order. A `latents` width that does not
+    match `num_objs` and the predicate count stops the run."""
     z = np.load(path)
-    rows = defaultdict(list)
-    for row, fid in enumerate(z["frame_ids"]):
-        clip, frame = str(fid).rsplit("/", 1)
-        rows[clip].append((int(frame), row))
-    latents = z["latents"]
-    clips = {}
-    for clip, pairs in rows.items():
-        pairs.sort()
-        index = np.array([r for _, r in pairs], dtype=int)
-        clips[clip] = {"frames": np.array([t for t, _ in pairs], dtype=int),
-                       "latents": latents[index]}
-    return {"vocabulary": [str(p) for p in z["predicates"]],
-            "num_objs": int(z["num_objs"]), "clips": clips}
+    num_objs = int(z["num_objs"])
+    vocab = [str(p) for p in z["predicates"]]
+    width = num_objs * (num_objs - 1) * len(vocab)
+    got = int(np.asarray(z["latents"]).shape[1])
+    if got != width:
+        raise SystemExit(
+            "%s: latents has %d columns, expected %d objects, %d - 1 "
+            "objects and %d predicates to give %d"
+            % (path, got, num_objs, num_objs, len(vocab), width))
+    clips = cut_by_frame(z["frame_ids"], {"latents": z["latents"]})
+    return {"vocabulary": vocab, "num_objs": num_objs, "clips": clips}
+
+
+def require_clips(export, clips):
+    """Stop with `SystemExit` when a clip of `clips` is absent from
+    `export["clips"]`, the method of `fe.load_rung` for a learned export."""
+    missing = sorted(c for c in clips if c not in export["clips"])
+    if missing:
+        raise SystemExit("the export holds no clip %r" % missing[0])
 
 
 def fact_rows(doc, clip, vocab, num_objs):
@@ -728,24 +753,12 @@ def fact_rows(doc, clip, vocab, num_objs):
     `probe_rows`. `scores[i, v]` is 1.0 when predicate `v` holds on the
     ordered slot pair of row `i`, else 0.0."""
     from planner.relation_oracle import _pair_index
-    track = track_of_slot(doc, num_objs)
-    frames = _boxes_per_frame(doc)
     pairs = _pair_index(num_objs)
     keys, bits = [], []
-    for i, t in enumerate(clip["frames"]):
-        t = int(t)
-        if t >= len(frames):
-            continue
-        row = clip["latents"][i]
-        for sa in sorted(track):
-            for sb in sorted(track):
-                if sa == sb:
-                    continue
-                if track[sa] not in frames[t] or track[sb] not in frames[t]:
-                    continue
-                keys.append((t, track[sa], track[sb]))
-                lo = pairs[(sa, sb)] * len(vocab)
-                bits.append(row[lo:lo + len(vocab)])
+    for i, t, sa, sb, s_tid, o_tid in slot_pair_rows(doc, clip, num_objs):
+        keys.append((t, s_tid, o_tid))
+        lo = pairs[(sa, sb)] * len(vocab)
+        bits.append(clip["latents"][i][lo:lo + len(vocab)])
     scores = np.array(bits, dtype=np.float64).reshape(len(keys), len(vocab))
     return keys, scores
 
@@ -754,6 +767,7 @@ def fact_predictions(docs, export, clips, max_per_video=TOP_RETURNS):
     """`{clip: predictions}` of the fact predictor (random-baselines design
     section 4): predicate v is on at a row when its bit is 1, score 1.0,
     threshold 0.5."""
+    require_clips(export, clips)
     vocab, num_objs = export["vocabulary"], export["num_objs"]
     thresholds = np.full(len(vocab), 0.5)
     out = {}
@@ -767,17 +781,19 @@ def fact_predictions(docs, export, clips, max_per_video=TOP_RETURNS):
 
 def fact_block(docs, truth, split, evaluate, export):
     """`{"test", "testval"}` official score of the fact predictor on
-    `export`, the layout of `read_fact_export`."""
+    `export`, the layout of `read_fact_export`. `n_clips` counts only the
+    clips with a true instance, the convention of `run_dataset`'s rows."""
     held = split["test"] + split["val"]
     predictions = fact_predictions(docs, export, held)
     out = {}
     for clipset in CLIPSETS:
         members = split["test"] if clipset == "test" else held
         gt = dict((c, truth[c]) for c in members)
+        scored = [c for c in members if gt[c]]
         pred = dict((c, predictions.get(c, [])) for c in members)
         out[clipset] = {"official": score(evaluate, gt, pred,
                                           top_returns=TOP_RETURNS),
-                        "n_clips": len(members),
+                        "n_clips": len(scored),
                         "n_instances": sum(len(gt[c]) for c in members)}
     return out
 

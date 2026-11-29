@@ -342,30 +342,36 @@ def probe_scores(doc, frames, keys, scores, vocabulary, column, floor):
 
 # the fact predictor (interface C2)
 
-def fact_pair_scores(docs, fact_export, clips, vocabulary, column,
+def fact_pair_scores(docs, fact_export, frames, vocabulary, column,
                      floor=0.0):
     """`{clip: scores}` of the class table, from the fact rows of
     `te.fact_rows`: the same mapping as `probe_scores`, with the fact
-    predictor's own vocabulary and a floor of 0.0."""
+    predictor's own vocabulary and a floor of 0.0.
+
+    `frames` is `{clip: [(t, row)]}` of the learned export, the same
+    frame list that `truth` uses: row r of the result means frame r of
+    `frames[clip]`, whatever frames the fact export itself holds.
+    """
+    te.require_clips(fact_export, frames)
     out = {}
-    for clip in clips:
+    for clip, clip_frames in frames.items():
         doc = docs[clip]
-        frames = fe.clip_frames(doc, fact_export["clips"][clip])
         keys, scores = te.fact_rows(doc, fact_export["clips"][clip],
                                     fact_export["vocabulary"],
                                     fact_export["num_objs"])
-        out[clip] = probe_scores(doc, frames, keys, scores, vocabulary,
-                                 column, floor)
+        out[clip] = probe_scores(doc, clip_frames, keys, scores,
+                                 vocabulary, column, floor)
     return out
 
 
-def fact_pair_block(docs, truth, split, classes, table, column,
+def fact_pair_block(docs, truth, split, classes, table, column, frames,
                     fact_export):
     """`{"test", "testval"}` package and own pair AP of the fact predictor
     on `fact_export`, the layout of `te.read_fact_export`, per-clip and
-    pooled."""
+    pooled. `frames` is the learned export's frame list of each held clip,
+    the row order of `truth` (see `fact_pair_scores`)."""
     held = split["test"] + split["val"]
-    scores = fact_pair_scores(docs, fact_export, held,
+    scores = fact_pair_scores(docs, fact_export, frames,
                               fact_export["vocabulary"], column)
     aps = dict((c, clip_component_aps(truth[c], scores[c], table))
                for c in held)
@@ -373,11 +379,18 @@ def fact_pair_block(docs, truth, split, classes, table, column,
     for clipset in fe.CLIPSETS:
         clips = fe.members(split, clipset)
         pairs = [(truth[c], scores[c]) for c in clips]
+        package = package_scores(pairs, table)
+        own = mean_aps([aps[c] for c in clips])
+        diff = largest_difference(package, own)
+        pooled_package = package_pooled_scores(pairs, table)
+        pooled_own = pooled_aps(pairs, table)
+        pooled_diff = largest_difference(pooled_package, pooled_own)
         out[clipset] = {
-            "package": package_scores(pairs, table),
-            "own": mean_aps([aps[c] for c in clips]),
-            "pooled": {"package": package_pooled_scores(pairs, table),
-                      "own": pooled_aps(pairs, table)}}
+            "package": package, "own": own,
+            "largest_difference": diff, "agree": diff <= TOLERANCE,
+            "pooled": {"package": pooled_package, "own": pooled_own,
+                      "largest_difference": pooled_diff,
+                      "agree": pooled_diff <= TOLERANCE}}
     return out
 
 
@@ -386,7 +399,7 @@ def fact_pair_block(docs, truth, split, classes, table, column,
 def run_dataset(spec, out_dir, fact_export=None):
     """Score the six predictors on one rung and write `ivt_<name>.json`.
     `fact_export`, a path in the layout of `te.read_fact_export`, adds the
-    `fact` key, pair AP from the fact rows; `fact_check` scores the
+    `fact` key, pair AP from the fact rows. `fact_check` scores the
     unchanged oracle of `spec["truth"]` by the same predictor."""
     import ivtmetrics
     import sklearn
@@ -475,14 +488,18 @@ def run_dataset(spec, out_dir, fact_export=None):
     if fact_export:
         from planner import oracle_source
         metrics["fact"] = fact_pair_block(
-            docs, truth, split, classes, table, column,
+            docs, truth, split, classes, table, column, frames,
             te.read_fact_export(fact_export))
         check_path = os.path.join(out_dir, "oracle_check_%s.npz" % name)
         oracle_source.build(spec["truth"], spec["export"], check_path,
                             num_objs=rung["export"]["N"])
         metrics["fact_check"] = fact_pair_block(
-            docs, truth, split, classes, table, column,
+            docs, truth, split, classes, table, column, frames,
             te.read_fact_export(check_path))
+        metrics["agree"] = metrics["agree"] and all(
+            b["agree"] and b["pooled"]["agree"]
+            for key in ("fact", "fact_check")
+            for b in metrics[key].values())
     if not os.path.isdir(out_dir):
         os.makedirs(out_dir)
     with open(os.path.join(out_dir, "ivt_%s.json" % name), "w") as f:

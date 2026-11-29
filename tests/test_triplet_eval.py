@@ -628,6 +628,27 @@ class TestFactRows(unittest.TestCase):
         on = [k for k, s in zip(keys, scores) if s[0] == 1.0]
         self.assertEqual(on, [(t, 0, 1) for t in range(2, 6)])
 
+    def test_a_latents_width_that_disagrees_with_num_objs_stops_the_run(
+            self):
+        # fix round 1, T2-m: the width check of read_fact_export.
+        path = os.path.join(self.tmp, "bad.npz")
+        np.savez(path, latents=np.zeros((3, 5), dtype=np.int8),
+                frame_ids=np.array(["a/000000", "a/000001", "a/000002"]),
+                predicates=np.array(["on"]), num_objs=3)
+        # 3 objects, 1 predicate: width must be 3 * 2 * 1 = 6, not 5.
+        with self.assertRaises(SystemExit):
+            te.read_fact_export(path)
+
+    def test_a_missing_held_clip_stops_the_run_not_a_keyerror(self):
+        # fix round 1, T2-m: a held clip absent from the export stops the
+        # run with SystemExit, the method of a learned export, not
+        # KeyError.
+        path = _fact_export(self.tmp, ["a"])
+        export = te.read_fact_export(path)
+        with self.assertRaises(SystemExit):
+            te.fact_predictions({"a": _doc("a"), "b": _doc("b")}, export,
+                                ["a", "b"])
+
 
 @NEED_OFFICIAL
 class TestFactPredictor(unittest.TestCase):
@@ -661,6 +682,24 @@ class TestFactPredictor(unittest.TestCase):
         gt = {"a": te.relation_instances(doc)}
         got = te.score(self.evaluate, gt, pred, top_returns=200)
         self.assertEqual(got["mAP"], 0.0)
+
+    def test_n_clips_counts_only_the_clips_with_a_true_instance(self):
+        # fix round 1, T2-I1: a held clip with no true instance must not
+        # count in "n_clips", the convention of run_dataset's rows
+        # ("n_clips": len(scored), not len(members)).
+        doc_a = _doc("a")
+        doc_b = _doc("b", relations=())
+        docs = {"a": doc_a, "b": doc_b}
+        split = {"train": [], "val": [], "test": ["a", "b"]}
+        truth = {"a": te.relation_instances(doc_a),
+                "b": te.relation_instances(doc_b)}
+        self.assertEqual(truth["b"], [])
+        export = te.read_fact_export(_fact_export(self.tmp, ["a", "b"]))
+        block = te.fact_block(docs, truth, split, self.evaluate, export)
+        self.assertEqual(block["test"]["n_clips"], 1)
+        self.assertEqual(block["testval"]["n_clips"], 1)
+        # n_instances still counts every held clip, the rows' convention.
+        self.assertEqual(block["test"]["n_instances"], 1)
 
 
 @NEED_BOTH
