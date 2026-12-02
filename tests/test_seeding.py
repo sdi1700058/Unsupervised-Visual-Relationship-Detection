@@ -72,29 +72,38 @@ class StripsReadsTheSeedFromTheEnvironment(unittest.TestCase):
     """strips.py reads SEED, calls seed_all, and records the seed, without
     a full training run."""
 
-    def _clear_seed_env(self):
+    def setUp(self):
+        import model.train.strips as strips
+        self.strips = strips
         old = os.environ.pop("SEED", None)
-        self.addCleanup(lambda: old is not None and os.environ.__setitem__("SEED", old))
+
+        def restore_env():
+            os.environ.pop("SEED", None)
+            if old is not None:
+                os.environ["SEED"] = old
+
+        self.addCleanup(restore_env)
+        self.addCleanup(strips.default_parameters.pop, "seed", None)
 
     def test_a_seed_in_the_environment_is_recorded_in_default_parameters(self):
-        import model.train.strips as strips
-
-        self._clear_seed_env()
         os.environ["SEED"] = "7"
-        try:
-            got = strips._seed_from_env()
-        finally:
-            del os.environ["SEED"]
+        got = self.strips._seed_from_env()
         self.assertEqual(got, 7)
-        self.assertEqual(strips.default_parameters["seed"], 7)
-        del strips.default_parameters["seed"]
+        self.assertEqual(self.strips.default_parameters["seed"], 7)
 
     def test_no_seed_in_the_environment_leaves_the_parameters_unchanged(self):
-        import model.train.strips as strips
+        self.assertIsNone(self.strips._seed_from_env())
+        self.assertNotIn("seed", self.strips.default_parameters)
 
-        self._clear_seed_env()
-        self.assertIsNone(strips._seed_from_env())
-        self.assertNotIn("seed", strips.default_parameters)
+    def test_an_empty_seed_counts_as_not_set(self):
+        os.environ["SEED"] = ""
+        self.assertIsNone(self.strips._seed_from_env())
+        self.assertNotIn("seed", self.strips.default_parameters)
+
+    def test_a_seed_of_only_spaces_counts_as_not_set(self):
+        os.environ["SEED"] = "  "
+        self.assertIsNone(self.strips._seed_from_env())
+        self.assertNotIn("seed", self.strips.default_parameters)
 
 
 if __name__ == "__main__":

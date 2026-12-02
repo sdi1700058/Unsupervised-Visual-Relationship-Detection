@@ -746,11 +746,12 @@ def _seed_from_env():
     The function calls `seed_all` before `main` builds the model, and
     adds the seed to `default_parameters`, so that `aux.json` records it
     under `parameters` -> `seed` (`model/model.py`, `Network._save`).
-    Returns the seed, as an int, or None when SEED is not set. Without
-    SEED, the behaviour stays as it was before this function existed.
+    Returns the seed, as an int, or None when SEED is not set. An empty
+    SEED counts as not set. Without SEED, the behaviour stays as it was
+    before this function existed.
     """
     value = os.environ.get("SEED")
-    if value is None:
+    if value is None or not value.strip():
         return None
     from model.train.seeding import seed_all
     seed = seed_all(value)
