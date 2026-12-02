@@ -32,6 +32,7 @@ set -eo pipefail
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 [[ -f metrics/triplet_eval.py ]] || { echo "FATAL: submit from the public root" >&2; exit 2; }
 [[ -n "${DS:-}" && -n "${OUT:-}" ]] || { echo "FATAL: set DS and OUT" >&2; exit 2; }
+[[ "${SCORING:-1}" == 0 || "${SCORING:-1}" == 1 ]] || { echo "FATAL: set SCORING to 0 or 1" >&2; exit 2; }
 export TMPDIR="${PWD}/.claude/tmp" PYTHONDONTWRITEBYTECODE=1 MPLCONFIGDIR="${PWD}/.claude/tmp/mpl"
 PY=.venv-local/bin/python
 OUT="${OUT}/${DS}"
