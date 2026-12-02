@@ -1,24 +1,35 @@
 #!/usr/bin/env python3
 """Dummy worlds: each metric on a small world with a known answer (S8).
 
-The supervisors ask that every metric passes a check on small toy worlds
-before anyone trusts it on real data (`notes/thesis/SUPERVISOR.md`, section
-4, and THESIS-MODEL.md section H.4). A world builds its input in memory and
-calls the real scorer of the project. No world copies the formula of a scorer.
+The supervisors ask for a check of every metric on small toy worlds. The
+check comes before anyone trusts the metric on real data
+(`notes/thesis/SUPERVISOR.md`, section 4, and THESIS-MODEL.md section H.4).
+A world builds its input in memory and calls the real scorer of the project.
+No world copies the formula of a scorer.
+
 A world returns a result with the keys `world`, `metric`, `expected`, `got`,
-`pass` and `why`. It also returns `seed` (0 for a random world, else None),
-`tol` (the stated tolerance) and `at_most` (the keys of `expected` that are
-upper bounds). `expected` and `got` are a number, a text, a list or a dict of
-these. Each world takes an optional `expected` that replaces its default
-value. A test uses it to make a world fail.
+`pass` and `why`. It also returns `seed`, `tol`, `at_most` and `at_least`.
+The `seed` is 0 for a random world, else None. The `tol` is the stated
+tolerance. The keys in `at_most` and `at_least` are upper and lower bounds in
+`expected`. The values `expected` and `got` are a number, a text, a list or a
+dict of these. Each world takes an optional `expected` that replaces its
+default value. A test uses it to make a world fail.
+
+A world whose resource is missing returns `pass` None and a `why` that starts
+with "skipped, resource missing". The two resources are the official triplet
+evaluator and Fast Downward. The runner counts a skipped world apart and does
+not count it as a failure.
 
     .venv-local/bin/python metrics/dummy_worlds.py --out <folder>
 
 The command writes `dummy_worlds.md` (one table) and `dummy_worlds.json`. It
-exits with 1 when one world fails or stops.
+exits with 1 when one world fails or stops. A planning world writes its
+files in a temporary folder inside `<folder>`, never in `/tmp`.
 
 The worlds of relation matching come from a JSON file (`RELATION_WORLDS`).
-The runner reads each world of the file with this parse rule:
+The file is a public copy of `workbench/eval/relation_match/dummy_worlds.json`.
+A test checks that the two files hold the same values. The runner reads each
+world of the file with this parse rule:
 
 - A list of lists is a list of relations. Each inner list holds the objects
   of one relation.
@@ -29,7 +40,7 @@ The runner reads each world of the file with this parse rule:
   of `mean_matched_similarity` and `coverage_weighted_score`. The field
   `expect_coverage_ordered` holds the second value with `ordered=True`. The
   field `expect_coverage_is_upper_bound` makes `expect_coverage` an upper
-  bound.
+  bound. `EXACT_VALUES` replaces such a bound by the hand value.
 
 numpy, scipy and the standard library, Python 3.6. The triplet worlds need
 the pinned official evaluator in `data/deps/eval-src/`. The planning worlds
@@ -37,10 +48,12 @@ need Fast Downward.
 """
 
 import argparse
+import functools
 import json
 import math
 import numbers
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -58,39 +71,47 @@ from metrics import triplet_eval as te           # noqa: E402
 from planner import plan_check as pc             # noqa: E402
 from planner import plan_validity as pv          # noqa: E402
 from planner import sas                          # noqa: E402
-from planner.pddl.planner import replay          # noqa: E402
+from planner.pddl.planner import find_fast_downward, replay   # noqa: E402
 
 SEED = 0
 TOL = 1e-9
-RELATION_WORLDS = os.path.join(ROOT, "workbench", "eval", "relation_match",
-                               "dummy_worlds.json")
+RELATION_WORLDS = os.path.join(ROOT, "tests", "data",
+                               "relation_match_worlds.json")
+# The folder of the planning worlds. The runner sets it to its output folder.
+WORKDIR = None
 OUT_MD = "dummy_worlds.md"
 OUT_JSON = "dummy_worlds.json"
 
 
 # the result of a world, and its comparison
 
-def compare(expected, got, tol, at_most=()):
+def compare(expected, got, tol, at_most=(), at_least=()):
     """True when `got` matches `expected`.
 
     Numbers match when they differ by `tol` at most. A NaN never matches.
     Texts, booleans and None must be equal. Lists match item by item. Dicts
-    need the same keys. A key of `at_most` in a dict matches when `got` is
-    not above `expected` plus `tol`.
+    need the same keys. A key of `at_most` matches when `got` is not above
+    `expected` plus `tol`. A key of `at_least` matches when `got` is not
+    below `expected` minus `tol`. A bound key matches at every depth of a
+    dict and needs a number.
     """
     if isinstance(expected, dict):
         if not isinstance(got, dict) or set(expected) != set(got):
             return False
         for key in expected:
             if key in at_most:
-                if not _number(got[key]) or got[key] > expected[key] + tol:
-                    return False
-            elif not compare(expected[key], got[key], tol):
+                ok = _number(got[key]) and got[key] <= expected[key] + tol
+            elif key in at_least:
+                ok = _number(got[key]) and got[key] >= expected[key] - tol
+            else:
+                ok = compare(expected[key], got[key], tol, at_most, at_least)
+            if not ok:
                 return False
         return True
     if isinstance(expected, (list, tuple)):
         return (isinstance(got, (list, tuple)) and len(expected) == len(got)
-                and all(compare(e, g, tol) for e, g in zip(expected, got)))
+                and all(compare(e, g, tol, at_most, at_least)
+                        for e, g in zip(expected, got)))
     if expected is None or got is None:
         return expected is None and got is None
     if isinstance(expected, (bool, np.bool_)) or isinstance(got, (bool,
@@ -110,14 +131,56 @@ def _number(value):
             and not isinstance(value, (bool, np.bool_)))
 
 
-def _result(world, metric, expected, got, tol, why, seed=None, at_most=()):
+def _result(world, metric, expected, got, tol, why, seed=None, at_most=(),
+            at_least=()):
     """The result of one world. The verdict comes from `compare`."""
     expected = fe.jsonable(expected)
     got = fe.jsonable(got)
     return {"world": world, "metric": metric, "expected": expected,
             "got": got,
-            "pass": bool(compare(expected, got, tol, tuple(at_most))),
-            "why": why, "seed": seed, "tol": tol, "at_most": list(at_most)}
+            "pass": bool(compare(expected, got, tol, tuple(at_most),
+                                 tuple(at_least))),
+            "why": why, "seed": seed, "tol": tol, "at_most": list(at_most),
+            "at_least": list(at_least)}
+
+
+def _skipped(world, metric, resource):
+    """The result of a world that cannot run because `resource` is missing.
+    `pass` is None. The runner counts such a world as skipped, not as
+    failed."""
+    return {"world": world, "metric": metric, "expected": None, "got": None,
+            "pass": None,
+            "why": "skipped, resource missing: %s." % resource, "seed": None,
+            "tol": None, "at_most": [], "at_least": []}
+
+
+def _needs(missing, metric):
+    """A decorator for a world that needs a resource. `missing()` returns
+    None when the resource is present, else the name of the resource."""
+    def decorate(world):
+        @functools.wraps(world)
+        def guarded(expected=None):
+            absent = missing()
+            if absent:
+                return _skipped(world.__name__, metric, absent)
+            return world(expected)
+        return guarded
+    return decorate
+
+
+def _missing_official():
+    path = os.path.join(te.EVAL_SRC, te.OFFICIAL["dir"], "evaluation",
+                        te.OFFICIAL["module"] + ".py")
+    if os.path.isfile(path):
+        return None
+    return "the official evaluator (%s, commit %s) in %s" % (
+        te.OFFICIAL["repo"], te.OFFICIAL["commit"][:7], te.EVAL_SRC)
+
+
+def _missing_fast_downward():
+    if find_fast_downward() is not None:
+        return None
+    return "Fast Downward (see planner/install_fd.sh)"
 
 
 def _pick(expected, default):
@@ -162,44 +225,51 @@ def _triplet_map(truth, prediction):
 
 
 TRIPLET_TOL = 1e-4   # the official evaluator rounds the mAP to 4 decimals
+TRIPLET_METRIC = "triplet mAP (official evaluator)"
+needs_official = _needs(_missing_official, TRIPLET_METRIC)
 
 
+@needs_official
 def triplet_perfect(expected=None):
     truth = _toy_truth()
     prediction = dict((c, te.perfect_predictions(g))
                       for c, g in truth.items())
     return _result(
-        "triplet_perfect", "triplet mAP (official evaluator)",
+        "triplet_perfect", TRIPLET_METRIC,
         _pick(expected, 1.0), _triplet_map(truth, prediction), TRIPLET_TOL,
         "The prediction is the truth with score 1.0. Every instance matches "
         "and every AP is 1.0.")
 
 
+@needs_official
 def triplet_no_prediction(expected=None):
     truth = _toy_truth()
     prediction = dict((c, []) for c in truth)
     return _result(
-        "triplet_no_prediction", "triplet mAP (official evaluator)",
+        "triplet_no_prediction", TRIPLET_METRIC,
         _pick(expected, 0.0), _triplet_map(truth, prediction), TRIPLET_TOL,
         "The model predicts nothing. No instance matches, so the mAP is 0.")
 
 
+@needs_official
 def triplet_swapped(expected=None):
     truth = _toy_truth()
     prediction = {}
     for clip, instances in truth.items():
+        # Only the labels swap. The boxes and the spans stay as they are.
         prediction[clip] = [
-            _instance((i["triplet"][2], i["triplet"][1], i["triplet"][0]),
-                      i["duration"], i["obj_traj"][0], i["sub_traj"][0],
-                      score=1.0)
+            dict(i, triplet=(i["triplet"][2], i["triplet"][1],
+                             i["triplet"][0]), score=1.0)
             for i in instances]
     return _result(
-        "triplet_swapped", "triplet mAP (official evaluator)",
+        "triplet_swapped", TRIPLET_METRIC,
         _pick(expected, 0.0), _triplet_map(truth, prediction), TRIPLET_TOL,
-        "Each prediction swaps subject and object. The triplet strings "
-        "differ from the truth, so no instance matches.")
+        "Each prediction swaps the subject label and the object label. It "
+        "keeps the boxes and the span. The triplet strings differ from the "
+        "truth, so no instance matches.")
 
 
+@needs_official
 def triplet_ranked_wrong_in_the_middle(expected=None):
     truth = _toy_truth()
     c1 = truth["c1"]
@@ -210,12 +280,12 @@ def triplet_ranked_wrong_in_the_middle(expected=None):
                   "c2": te.perfect_predictions(truth["c2"])}
     return _result(
         "triplet_ranked_wrong_in_the_middle",
-        "triplet mAP (official evaluator)",
+        TRIPLET_METRIC,
         _pick(expected, 11.0 / 12.0), _triplet_map(truth, prediction),
         TRIPLET_TOL,
         "In c1 the ranking is right, wrong, right. Precision is 1 at recall "
-        "1/2 and 2/3 at recall 1, so the VOC all-point AP is 1/2 + 1/2 * "
-        "2/3 = 5/6. c2 is perfect with AP 1. The mean is 11/12.")
+        "1/2. It is 2/3 at recall 1. So the VOC all-point AP is 1/2 + 1/2 * "
+        "2/3 = 5/6. Clip c2 is perfect with AP 1. The mean is 11/12.")
 
 
 # 2. pair AP
@@ -393,7 +463,15 @@ def parse_relations(spec):
     return [tuple(rel) for rel in spec]
 
 
+# The file bounds the coverage of the flood world by 0.02. The truth holds one
+# pair, and the estimate holds 10 * 9 = 90 ordered pairs. Only one estimated
+# pair can match the true pair, so the hand value is 1/90.
+EXACT_VALUES = {"flood_every_pair": {"coverage": 1.0 / 90.0}}
+
+
 def _relation_world(spec):
+    exact = EXACT_VALUES.get(spec["name"], {})
+
     def world(expected=None):
         estimated = parse_relations(spec["estimated"])
         truth = parse_relations(spec["truth"])
@@ -405,9 +483,14 @@ def _relation_world(spec):
             default["coverage_ordered"] = spec["expect_coverage_ordered"]
             got["coverage_ordered"] = rm.coverage_weighted_score(
                 estimated, truth, ordered=True)
+        default.update(exact)
         at_most = (("coverage",) if spec.get("expect_coverage_is_upper_bound")
-                   else ())
+                   and "coverage" not in exact else ())
         why = spec["why"]
+        if exact:
+            why += (" The file bounds the coverage by %g. The exact value is "
+                    "1/90, because only one of the 90 ordered pairs can "
+                    "match the true pair." % spec["expect_coverage"])
         if spec.get("record_is_wrong"):
             why += (" The record metric disagrees with the reader on this"
                     " world.")
@@ -419,20 +502,26 @@ def _relation_world(spec):
 
 
 def relation_worlds(path=RELATION_WORLDS):
-    """The worlds of the file at `path`, one for each entry. A missing file
-    gives one world that fails and says so."""
+    """The worlds of the file at `path`, one for each entry. A file that
+    the runner cannot read gives one world that fails and says why. The
+    world has the name `relation_match_file`."""
     try:
         with open(path) as f:
             doc = json.load(f)
-    except (IOError, OSError) as error:
-        reason = str(error)
+        worlds = [_relation_world(spec) for spec in doc["worlds"]]
+        if not worlds:
+            raise ValueError("the file holds no world")
+    except (IOError, OSError, ValueError, KeyError, TypeError) as error:
+        reason = "%s: %s" % (type(error).__name__, error)
 
-        def missing(expected=None):
+        def unreadable(expected=None):
             return _result(
                 "relation_match_file", "relation matching", True, False, TOL,
-                "The runner cannot read the worlds file: %s." % reason)
-        return [missing]
-    return [_relation_world(spec) for spec in doc["worlds"]]
+                "The runner cannot read the worlds file %s. %s." % (
+                    path, reason))
+        unreadable.__name__ = "relation_match_file"
+        return [unreadable]
+    return worlds
 
 
 # 5. successor prediction
@@ -496,6 +585,42 @@ def successor_hypercube(expected=None):
         seed=SEED)
 
 
+def _flip_labels(labels):
+    """One action for each bit, whatever the direction: `flip_k` replaces
+    `up_k` and `down_k`. Action `flip_k` toggles bit k."""
+    return [re.sub(r"^(up|down)", "flip", label) for label in labels]
+
+
+def successor_flip(expected=None):
+    n_bits = 6
+    pairs, labels = _walk(n_bits=n_bits, n_steps=600, seed=SEED)
+    rows = _transition_rows(pairs, _flip_labels(labels))
+    measured = _successor_numbers(rows)
+    n_test = int((rows[3] == "test").sum() // 2)
+    one_bit = 1.0 / (n_test * n_bits)    # one wrong bit in the whole test
+    one_state = 1.0 / n_test             # one wrong transition in the test
+    default = dict((rule, {"bit_error": one_bit, "bit_accuracy": one_bit,
+                           "exact": 1.0 - one_state, "unknown": 0})
+                   for rule in sp.RULES)
+    got = dict((rule, {"bit_error": m["bit_error"],
+                       "bit_accuracy": 1.0 - m["bit_error"],
+                       "exact": m["exact"], "unknown": m["unknown"]})
+               for rule, m in measured.items())
+    return _result(
+        "successor_flip", "successor prediction (union and safe rule)",
+        _pick(expected, default), got, TOL,
+        "This is a negative control. The walk is the walk of the hypercube "
+        "world, seed 0, with one action for each bit. Action k toggles "
+        "bit k in both directions. The effect depends on the state, so the "
+        "world is not a STRIPS world, and a constant effect cannot fit it. "
+        "Both rules must make errors. The bit error lies above 0 and below "
+        "1, and the exact share lies below 1. By hand, the safe rule keeps "
+        "the state and misses the toggled bit, so its bit error is 1/6. The "
+        "union rule sets the bit to 1, so it errs when the bit was 1, which "
+        "is about 1/12 of the bits.",
+        seed=SEED, at_most=("exact",), at_least=("bit_error", "bit_accuracy"))
+
+
 def successor_random(expected=None):
     n_bits, n_steps, n_actions = 12, 600, 6
     rng = np.random.RandomState(SEED)
@@ -532,9 +657,25 @@ CHAIN = [{"pre": {0: 0}, "add": [0], "del": []},
 SHORTCUT = {"pre": {1: 1, 2: 0, 3: 0}, "add": [2, 3], "del": []}
 
 
+PLANNING_METRIC = "planning (Fast Downward, blind A*)"
+needs_fast_downward = _needs(_missing_fast_downward, PLANNING_METRIC)
+
+
+def _work_folder():
+    """The folder for the temporary files of a world. It is `WORKDIR`, which
+    the runner sets, or else `$TMPDIR`. A world never writes into `/tmp`."""
+    if WORKDIR:
+        return WORKDIR
+    folder = os.environ.get("TMPDIR")
+    if not folder or not os.path.isdir(folder):
+        raise RuntimeError("TMPDIR names no folder. Set TMPDIR so that no "
+                           "world writes into /tmp.")
+    return folder
+
+
 def _plan(operators, init, goal):
     """The result of the blind planner of `planner/sas.py` on a SAS file."""
-    folder = tempfile.mkdtemp()
+    folder = tempfile.mkdtemp(dir=_work_folder())
     try:
         path = os.path.join(folder, "task.sas")
         sas.write_sas(path, len(init), operators, np.array(init, np.int8),
@@ -545,6 +686,7 @@ def _plan(operators, init, goal):
         shutil.rmtree(folder)
 
 
+@needs_fast_downward
 def planning_known_length(expected=None):
     init, goal = [0, 0, 0, 0], [1, 1, 1, 1]
     operators = CHAIN + [SHORTCUT]
@@ -556,7 +698,7 @@ def planning_known_length(expected=None):
     default = {"found": True, "reason": "found", "length": 3,
                "reaches_goal": True}
     return _result(
-        "planning_known_length", "planning (Fast Downward, blind A*)",
+        "planning_known_length", PLANNING_METRIC,
         _pick(expected, default), got, TOL,
         "4 bits, start 0000 and goal 1111. Four chain operators set one bit "
         "each. One shortcut sets bits 2 and 3 together. Bits 0 and 1 need "
@@ -564,6 +706,7 @@ def planning_known_length(expected=None):
         "steps. Blind A* returns a shortest plan.")
 
 
+@needs_fast_downward
 def planning_unreachable(expected=None):
     r = _plan(CHAIN[:3], [0, 0, 0, 0], [1, 1, 1, 1])
     got = {"found": r["found"], "reason": r["reason"],
@@ -571,7 +714,7 @@ def planning_unreachable(expected=None):
     default = {"found": False, "reason": "exhausted", "returncode": 12,
                "length": 0}
     return _result(
-        "planning_unreachable", "planning (Fast Downward, blind A*)",
+        "planning_unreachable", PLANNING_METRIC,
         _pick(expected, default), got, TOL,
         "No operator sets bit 3, so the goal 1111 is unreachable. A* expands "
         "every reachable state and stops with exit code 12, the reason "
@@ -602,9 +745,12 @@ def step_check_equal_boxes(expected=None):
         "step_check_equal_boxes", "step check S5 (step_errors)",
         _pick(expected, default), got, STEP_TOL,
         "The plan boxes equal the real boxes, so the MSE is 0 and the IoU "
-        "is 1. The box moves on a curve with x = 0, 1, 4, 9, 16, 25. The "
-        "straight line is 4, 6, 6 and 4 px off on the 4 inner frames, which "
-        "gives (32 + 72 + 72 + 32) / 4 = 52. The ratio is 0 / 52 = 0.")
+        "is 1. The box MSE is the sum of the squared errors of the four "
+        "coordinates (`bbox_mse` in plan_score.py), averaged over the "
+        "object-frames. The box moves on a curve with x = 0, 1, 4, 9, 16, "
+        "25. On the 4 inner frames the straight line is 4, 6, 6 and 4 px "
+        "off in x1 and in x2. That gives (32 + 72 + 72 + 32) / 4 = 52. The "
+        "ratio is 0 / 52 = 0.")
 
 
 def step_check_straight_line(expected=None):
@@ -619,9 +765,11 @@ def step_check_straight_line(expected=None):
         "step_check_straight_line", "step check S5 (step_errors)",
         _pick(expected, default), got, STEP_TOL,
         "The real box moves on a straight line, so the linear baseline is "
-        "exact and its MSE is 0. The ratio divides by 0 and is None. The "
-        "plan is 2 px late in x on both inner frames. That gives 2 * 2^2 = 8 "
-        "for the MSE and 80 / 120 = 2/3 for the IoU.")
+        "exact and its MSE is 0. The ratio divides by 0 and is None. The box "
+        "MSE is the sum of the squared errors of the four coordinates "
+        "(`bbox_mse` in plan_score.py). The plan is 2 px late in x on both "
+        "inner frames, so x1 and x2 are each 2 px off. That gives 2^2 + 2^2 "
+        "= 8 for the MSE and 80 / 120 = 2/3 for the IoU.")
 
 
 # 8. plan validity
@@ -675,7 +823,7 @@ WORLDS_BEFORE_RELATION = [
     pair_ap_equal_scores_per_clip, pair_ap_equal_scores_pooled,
     naming_planted, naming_two_predicates_one_name]
 WORLDS_AFTER_RELATION = [
-    successor_hypercube, successor_random,
+    successor_hypercube, successor_flip, successor_random,
     planning_known_length, planning_unreachable,
     step_check_equal_boxes, step_check_straight_line,
     plan_validity_clean, plan_validity_teleport, plan_validity_malformed]
@@ -708,17 +856,23 @@ def run_worlds(worlds=None):
     return results
 
 
-def _cell(value, at_most=()):
+def _parts(value, at_most, at_least, prefix=""):
+    """The `key=value` texts of a dict. A nested key gets a dotted name. A
+    bound key shows `<=` or `>=` in place of `=`."""
+    parts = []
+    for key, item in value.items():
+        if isinstance(item, dict):
+            parts += _parts(item, at_most, at_least, prefix + key + ".")
+        else:
+            sign = "<=" if key in at_most else ">=" if key in at_least else "="
+            parts.append("%s%s%s%s" % (prefix, key, sign, _cell(item)))
+    return parts
+
+
+def _cell(value, at_most=(), at_least=()):
     """The text of an `expected` or `got` value in a table cell."""
     if isinstance(value, dict):
-        parts = []
-        for key, item in value.items():
-            sign = "<=" if key in at_most else "="
-            if isinstance(item, dict):
-                parts += [key + "." + p for p in _cell(item).split("; ")]
-            else:
-                parts.append("%s%s%s" % (key, sign, _cell(item)))
-        return "; ".join(parts)
+        return "; ".join(_parts(value, at_most, at_least))
     if isinstance(value, (list, tuple)):
         return "[" + ", ".join(_cell(v) for v in value) + "]"
     if isinstance(value, float):
@@ -730,9 +884,16 @@ def _escape(text):
     return str(text).replace("|", "\\|").replace("\n", " ")
 
 
+def _counts(results):
+    """`(n_pass, n_fail, n_skipped)`. A skipped world has `pass` None."""
+    n_pass = sum(1 for r in results if r["pass"] is True)
+    n_skipped = sum(1 for r in results if r["pass"] is None)
+    return n_pass, len(results) - n_pass - n_skipped, n_skipped
+
+
 def markdown(results):
-    """The table of the results and a line with the count of passes."""
-    n_pass = sum(1 for r in results if r["pass"])
+    """The table of the results and a line with the counts."""
+    n_pass, n_fail, n_skipped = _counts(results)
     lines = ["# Dummy worlds", "",
              "Each row is one small world with a known answer. The scorer "
              "of the project runs on it. The table shows the expected value, "
@@ -741,21 +902,29 @@ def markdown(results):
              "| world | metric | expected | got | pass | why |",
              "|---|---|---|---|---|---|"]
     for r in results:
-        cells = [r["world"], r["metric"],
-                 _cell(r["expected"], r["at_most"]), _cell(r["got"]),
-                 "yes" if r["pass"] else "no", r["why"]]
+        if r["pass"] is None:
+            cells = [r["world"], r["metric"], "-", "-", "skipped", r["why"]]
+        else:
+            cells = [r["world"], r["metric"],
+                     _cell(r["expected"], r["at_most"], r["at_least"]),
+                     _cell(r["got"]), "yes" if r["pass"] else "no", r["why"]]
         lines.append("| " + " | ".join(_escape(c) for c in cells) + " |")
-    lines += ["", "%d of %d worlds pass." % (n_pass, len(results)), ""]
+    total = "%d of %d worlds pass" % (n_pass, len(results))
+    if n_skipped:
+        total += ", %d skipped (resource missing)" % n_skipped
+    lines += ["", total + ".", ""]
     return "\n".join(lines)
 
 
 def write_outputs(results, out_dir):
-    """Write `dummy_worlds.md` and `dummy_worlds.json` into `out_dir`."""
+    """Write `dummy_worlds.md` and `dummy_worlds.json` into `out_dir`.
+    `all_pass` is true when every world ran and passed."""
     if not os.path.isdir(out_dir):
         os.makedirs(out_dir)
-    n_pass = sum(1 for r in results if r["pass"])
+    n_pass, n_fail, n_skipped = _counts(results)
     doc = {"seed": SEED, "n_worlds": len(results), "n_pass": n_pass,
-           "all_pass": n_pass == len(results), "worlds": results}
+           "n_fail": n_fail, "n_skipped": n_skipped,
+           "all_pass": n_fail == 0 and n_skipped == 0, "worlds": results}
     with open(os.path.join(out_dir, OUT_JSON), "w") as f:
         json.dump(doc, f, indent=1)
         f.write("\n")
@@ -765,6 +934,9 @@ def write_outputs(results, out_dir):
 
 
 def main(argv=None, worlds=None):
+    """Run the worlds and write the files. The result is the exit code: 1
+    when a world fails or stops, else 0. A skipped world does not fail."""
+    global WORKDIR
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", required=True,
                     help="the folder for the .md and .json files")
@@ -773,13 +945,22 @@ def main(argv=None, worlds=None):
     args = ap.parse_args(argv)
     if worlds is None:
         worlds = default_worlds(args.relation_worlds)
-    results = run_worlds(worlds)
-    doc = write_outputs(results, args.out)
+    out = os.path.abspath(args.out)
+    if not os.path.isdir(out):
+        os.makedirs(out)
+    WORKDIR = out
+    try:
+        results = run_worlds(worlds)
+    finally:
+        WORKDIR = None
+    doc = write_outputs(results, out)
     for r in results:
-        print("%s %s" % ("PASS" if r["pass"] else "FAIL", r["world"]))
-    print("%d of %d worlds pass. Wrote %s and %s in %s." % (
-        doc["n_pass"], doc["n_worlds"], OUT_MD, OUT_JSON, args.out))
-    return 0 if doc["all_pass"] else 1
+        label = {True: "PASS", False: "FAIL", None: "SKIP"}[r["pass"]]
+        print("%s %s" % (label, r["world"]))
+    print("%d pass, %d fail, %d skipped. Wrote %s and %s in %s." % (
+        doc["n_pass"], doc["n_fail"], doc["n_skipped"], OUT_MD, OUT_JSON,
+        args.out))
+    return 1 if doc["n_fail"] else 0
 
 
 if __name__ == "__main__":
