@@ -21,6 +21,13 @@
 # A dependency is afterok. When one job fails, the jobs after it stay pending
 # with DependencyNeverSatisfied. Cancel them with scancel, then submit again.
 #
+# When the submission stops part way, the folds before the failed fold are
+# submitted completely. The failed fold has some jobs. Use the job ids in LOG
+# and cancel the jobs of the failed fold with scancel. Then move
+# OUT/kit-fold-<f>/kit/runs.txt of the failed fold away with mv. Run the script
+# again with FOLDS set to the failed fold and the folds after it. Do not run it
+# again with the folds that are submitted: the script stops on their runs.txt.
+#
 # Optional inputs: OUT (default workbench/eval/pipeline/2026-11-29-kit-folds),
 # LOG (default OUT/submit.log) and FOLDS (default "s2 s3 s5 s6").
 # The script checks every fold before it submits anything. It stops when a
