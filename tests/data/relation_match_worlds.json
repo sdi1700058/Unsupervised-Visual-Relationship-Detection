@@ -1,7 +1,7 @@
 {
   "_what": "The small worlds S8 asks for, on disk rather than only inside a test. `notes/thesis/SUPERVISOR.md` section 4, the meeting of 2026-09-15: 'Φτιάξε σενάρια (μικρά) που να έχουν μόνο το αποτέλεσμα της εξαγωγής σχέσεων (dummy κόσμος) και δοκίμασε αν η μετρική αξιολόγησης φαίνεται να βγάζει αποτέλεσμα που περιμέναμε.' Each world holds only the relation-extraction result, which is what makes it a dummy world: there is no video, no box and no model anywhere in this file.",
-  "_why_on_disk": "A world that lives only inside a test is a world nobody can inspect, disagree with, or re-run against a different metric. The file is the specification. No runner reads it yet: a runner must score every world and compare the result with the expectation recorded here. The functions that score a world are in `metrics/relation_match.py`.",
-  "_how_to_run": "The runner is not written yet, so no command runs this file. The functions that score a world are in metrics/relation_match.py, and tests/test_relation_match.py tests them.",
+  "_why_on_disk": "A world that lives only inside a test is a world nobody can inspect, disagree with, or re-run against a different metric. The file is the specification. The runner metrics/dummy_worlds.py scores every world and compares the result with the expectation recorded here (public copy tests/data/relation_match_worlds.json). The functions that score a world are in `metrics/relation_match.py`.",
+  "_how_to_run": "Run `.venv-local/bin/python metrics/dummy_worlds.py --out <folder>` from the public root. It writes dummy_worlds.md and dummy_worlds.json, and the eight relation worlds of this file are among its worlds. The functions that score a world are in metrics/relation_match.py, and tests/test_relation_match.py and tests/test_dummy_worlds.py test them.",
   "_the_finding": "S8 IS A GATE AND IT CAUGHT A DEFECT IN THE RECORD'S OWN METRIC. The supervisors' metric is the mean similarity of the MATCHED pairs, and only min(|R|,|R'|) pairs can ever match. So four of the six worlds below score a perfect 1.000 under it, including the world where one relation in a hundred is found and the world where every possible pair is guessed. It rewards silence and it rewards noise. `coverage_weighted_score` divides the same total by max(|R|,|R'|) and refuses both.",
   "_expectation_field": "`expect_record` and `expect_coverage` are what a READER would say the answer should be, written down BEFORE the numbers were read, which is the pre-registration rule of notes/OVERNIGHT_PROMPT.md (archived, see workbench/ARCHIVE.md). `record_is_wrong` marks a world where the record's own metric disagrees with that reading.",
   "measured_on": "2026-09-21",
@@ -9,8 +9,42 @@
     {
       "name": "perfect",
       "why": "Every true relation is found and nothing else is claimed. Any metric that does not answer 1.0 here is broken.",
-      "estimated": [[0, 1], [1, 2], [2, 3], [3, 4]],
-      "truth": [[0, 1], [1, 2], [2, 3], [3, 4]],
+      "estimated": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ],
+      "truth": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ],
       "expect_record": 1.0,
       "expect_coverage": 1.0,
       "record_is_wrong": false
@@ -18,7 +52,12 @@
     {
       "name": "one_lucky_guess_of_a_hundred",
       "why": "The system reports ONE relation and it happens to be right. The truth holds a hundred. A reader would call this a near-total failure of recall.",
-      "estimated": [[0, 1]],
+      "estimated": [
+        [
+          0,
+          1
+        ]
+      ],
       "truth": "range:100",
       "expect_record": 1.0,
       "expect_coverage": 0.01,
@@ -29,7 +68,12 @@
       "name": "flood_every_pair",
       "why": "The system guesses every ordered pair over ten objects. The truth holds one. A reader would call this a near-total failure of precision.",
       "estimated": "all_pairs:10",
-      "truth": [[0, 1]],
+      "truth": [
+        [
+          0,
+          1
+        ]
+      ],
       "expect_record": 1.0,
       "expect_coverage": 0.02,
       "expect_coverage_is_upper_bound": true,
@@ -39,8 +83,34 @@
     {
       "name": "half_found",
       "why": "Two of four true relations are found, and both are right. A reader would say about half.",
-      "estimated": [[0, 1], [1, 2]],
-      "truth": [[0, 1], [1, 2], [2, 3], [3, 4]],
+      "estimated": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "truth": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ],
       "expect_record": 1.0,
       "expect_coverage": 0.5,
       "record_is_wrong": true,
@@ -49,8 +119,26 @@
     {
       "name": "right_objects_wrong_pairing",
       "why": "Every object of the truth appears in the estimate, and every pairing is wrong. A metric that looked only at the object VOCABULARY would answer 1.0 here, and that is the trap this world exists to set.",
-      "estimated": [[0, 2], [1, 3]],
-      "truth": [[0, 1], [2, 3]],
+      "estimated": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "truth": [
+        [
+          0,
+          1
+        ],
+        [
+          2,
+          3
+        ]
+      ],
       "expect_record": 0.3333333333333333,
       "expect_coverage": 0.3333333333333333,
       "record_is_wrong": false,
@@ -59,8 +147,18 @@
     {
       "name": "all_wrong",
       "why": "Nothing in common. Any metric that does not answer 0.0 here is broken.",
-      "estimated": [[7, 8]],
-      "truth": [[0, 1]],
+      "estimated": [
+        [
+          7,
+          8
+        ]
+      ],
+      "truth": [
+        [
+          0,
+          1
+        ]
+      ],
       "expect_record": 0.0,
       "expect_coverage": 0.0,
       "record_is_wrong": false
@@ -68,8 +166,18 @@
     {
       "name": "symmetric_read_both_ways",
       "why": "The same relation with subject and object swapped. The record speaks of PARTICIPATION, which is a set, so the default answer is 1.0. A caller who needs on(a,b) kept apart from on(b,a) asks for ordered.",
-      "estimated": [[1, 0]],
-      "truth": [[0, 1]],
+      "estimated": [
+        [
+          1,
+          0
+        ]
+      ],
+      "truth": [
+        [
+          0,
+          1
+        ]
+      ],
       "expect_record": 1.0,
       "expect_coverage": 1.0,
       "expect_coverage_ordered": 0.0,
@@ -79,8 +187,19 @@
     {
       "name": "superset_brings_a_spurious_object",
       "why": "The estimate covers every true object and brings one that does not belong. The record's clause 'και μόνο αυτά', and only those, is what rules this out.",
-      "estimated": [[0, 1, 2]],
-      "truth": [[0, 1]],
+      "estimated": [
+        [
+          0,
+          1,
+          2
+        ]
+      ],
+      "truth": [
+        [
+          0,
+          1
+        ]
+      ],
       "expect_record": 0.6666666666666666,
       "expect_coverage": 0.6666666666666666,
       "record_is_wrong": false,
