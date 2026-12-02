@@ -13,6 +13,10 @@
 #   DS    se, havid, vidvrd or kit
 #   OUT   the output folder, one subfolder for each dataset
 #   RUN_LIST  optional, a file with one run folder on each line (a test)
+#   SCORING   optional, 1 (the default) or 0. With 0, the job writes the oracle
+#             and random sources and runs successor prediction, and it skips
+#             the triplet and ivt steps. Use 0 when runs/eval/score_sources.sbatch
+#             scores the sources.
 # The learned runs are the zs0 runs on the official split of the grid.
 # KIT uses out/learnability/zs0 (held-out person s4, hash 683f31).
 # Each run needs planner_export.npz (runs/eval/export_runs.sbatch).
@@ -28,6 +32,7 @@ set -eo pipefail
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 [[ -f metrics/triplet_eval.py ]] || { echo "FATAL: submit from the public root" >&2; exit 2; }
 [[ -n "${DS:-}" && -n "${OUT:-}" ]] || { echo "FATAL: set DS and OUT" >&2; exit 2; }
+[[ "${SCORING:-1}" == 0 || "${SCORING:-1}" == 1 ]] || { echo "FATAL: set SCORING to 0 or 1" >&2; exit 2; }
 export TMPDIR="${PWD}/.claude/tmp" PYTHONDONTWRITEBYTECODE=1 MPLCONFIGDIR="${PWD}/.claude/tmp/mpl"
 PY=.venv-local/bin/python
 OUT="${OUT}/${DS}"
@@ -67,25 +72,27 @@ step() {
 }
 
 pids=()
-r=0
-for run in "${RUNS[@]}"; do
-    r=$((r + 1))
-    E="${run}/planner_export.npz"
+if [[ "${SCORING:-1}" == 1 ]]; then
+    r=0
+    for run in "${RUNS[@]}"; do
+        r=$((r + 1))
+        E="${run}/planner_export.npz"
+        ( rc=0
+          step "triplet_rep${r}" ${PY} metrics/triplet_eval.py --dataset "${DS}" \
+              --export "${E}" --run "${run}" --out "${OUT}/triplet/rep${r}" || rc=1
+          step "ivt_rep${r}" ${PY} metrics/ivt_eval.py --dataset "${DS}" \
+              --export "${E}" --run "${run}" --out "${OUT}/triplet/rep${r}" || rc=1
+          exit "${rc}" ) &
+        pids+=("$!")
+    done
     ( rc=0
-      step "triplet_rep${r}" ${PY} metrics/triplet_eval.py --dataset "${DS}" \
-          --export "${E}" --run "${run}" --out "${OUT}/triplet/rep${r}" || rc=1
-      step "ivt_rep${r}" ${PY} metrics/ivt_eval.py --dataset "${DS}" \
-          --export "${E}" --run "${run}" --out "${OUT}/triplet/rep${r}" || rc=1
+      step triplet_random ${PY} metrics/triplet_eval.py --dataset "${DS}" \
+          --export "${RANDOM_EXPORT}" --run "${FIRST}" --out "${OUT}/triplet/random" || rc=1
+      step ivt_random ${PY} metrics/ivt_eval.py --dataset "${DS}" \
+          --export "${RANDOM_EXPORT}" --run "${FIRST}" --out "${OUT}/triplet/random" || rc=1
       exit "${rc}" ) &
     pids+=("$!")
-done
-( rc=0
-  step triplet_random ${PY} metrics/triplet_eval.py --dataset "${DS}" \
-      --export "${RANDOM_EXPORT}" --run "${FIRST}" --out "${OUT}/triplet/random" || rc=1
-  step ivt_random ${PY} metrics/ivt_eval.py --dataset "${DS}" \
-      --export "${RANDOM_EXPORT}" --run "${FIRST}" --out "${OUT}/triplet/random" || rc=1
-  exit "${rc}" ) &
-pids+=("$!")
+fi
 PAIRS=()
 for run in "${RUNS[@]}"; do PAIRS+=(--pair "${run}/planner_export.npz" "${run}"); done
 step successor ${PY} metrics/successor_run.py --dataset "${DS}" "${PAIRS[@]}" \
