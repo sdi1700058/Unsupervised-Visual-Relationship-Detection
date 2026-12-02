@@ -1,28 +1,29 @@
 # The hyperparameter search of 2026-11-27
 
 The supervisors ask for hyperparameter tuning and a grid or Optuna search
-on FOSAE. Optuna is not installed (measured 2026-11-27:
-`.venv-local/bin/python -c "import optuna"` raises `ModuleNotFoundError`).
-This search uses the grid and random search style of
-`model/train/hyperparameters.py`, drawn by `make_configs.py`, and runs on
-the launcher and the official splits of
-`workbench/scripts/train/grid_2026_10_30.sh`.
+on FOSAE. Optuna is not installed. The command
+`.venv-local/bin/python -c "import optuna"` raises `ModuleNotFoundError`
+(measured 2026-11-27). This search draws a balanced set of 12
+configurations from a grid, and it runs in two stages.
 
-This folder does not submit anything by itself. `submit.sh` only
-submits when an author runs it without `DRY_RUN=1`.
+`submit.sh` calls the launcher `workbench/scripts/train/train_rung.sh`.
+That launcher made the grid in `out/grid-2026-10-30`. This folder does
+not submit anything by itself. A job goes out only when someone runs
+`submit.sh` without `DRY_RUN=1`.
 
 ## Files
 
-- `make_configs.py` draws 12 configurations from the grid with one
-  seed, and prints the `ARM_ARGS` words that `submit.sh` reads.
-- `configs.json` holds the 12 drawn configurations. The seed of the
-  draw is 0, recorded at the top of the file. A fresh draw with the
-  same seed gives the same file (`tests/test_search_2026_11_27.py`).
-- `submit.sh` submits one launcher job per dataset and configuration,
-  48 jobs in total. `DRY_RUN=1` prints the `sbatch` command instead of
-  running it.
+- `make_configs.py` draws the 12 configurations with one seed. It also
+  prints the `ARM_ARGS` words that `submit.sh` reads.
+- `configs.json` holds the 12 configurations. The seed of the draw is 0,
+  and the file records it. A fresh draw with the same seed gives the same
+  file (`tests/test_search_2026_11_27.py`).
+- `select_best.py` chooses the best configurations. It reads the
+  validation loss only.
+- `submit.sh` submits the jobs of one stage. `DRY_RUN=1` prints the
+  `sbatch` commands and runs none.
 
-## The grid
+## The grid and the 12 configurations
 
 The full grid holds 3 x 3 x 2 x 2 x 2 = 72 points.
 
@@ -34,119 +35,168 @@ The full grid holds 3 x 3 x 2 x 2 x 2 = 72 points.
 | temperature schedule | 1 to 0.7, or 5 to 0.5 |
 | learning rate | 0.001, 0.0003 |
 
-`make_configs.py` draws 12 of the 72 points with seed 0. Every dataset
-trains the same 12 points, so the 12 compare across datasets. Each run
-gets `SEED` set to its draw index, 0 to 11, so a rerun of one index
-gives the same weights (`model/train/seeding.py`).
+`make_configs.py` draws 12 of the 72 points, and the seed 0 fixes their
+order. The draw is balanced:
+
+- P and U take each of their three values in 4 configurations.
+- Zero-suppression, the temperature schedule and the learning rate take
+  each of their two values in 6 configurations.
+- Every pair of these three knobs fills its four cells with 3
+  configurations each, so no two knobs lock together. All eight corners
+  of the three knobs run.
+- A level of P or U never holds one value of a two-valued knob only.
+  A pair of P and U holds 2 configurations at most.
+- Index 0 is the anchor: P 20, U 40, learning rate 0.001,
+  zero-suppression 0 and temperature 1 to 0.7. It is the zs0 arm of the
+  grid of 2026-10-30.
+
+`tests/test_search_2026_11_27.py` checks all of this for ten seeds.
+
+| index | P | U | zero-suppression | temperature | learning rate |
+|---|---|---|---|---|---|
+| 0 (anchor) | 20 | 40 | 0 | 1 to 0.7 | 0.001 |
+| 1 | 20 | 20 | 0 | 1 to 0.7 | 0.0003 |
+| 2 | 10 | 20 | 0.1 from epoch 1000 | 5 to 0.5 | 0.001 |
+| 3 | 40 | 40 | 0.1 from epoch 1000 | 5 to 0.5 | 0.001 |
+| 4 | 10 | 80 | 0.1 from epoch 1000 | 1 to 0.7 | 0.001 |
+| 5 | 20 | 80 | 0.1 from epoch 1000 | 5 to 0.5 | 0.0003 |
+| 6 | 40 | 20 | 0 | 5 to 0.5 | 0.001 |
+| 7 | 20 | 40 | 0 | 5 to 0.5 | 0.0003 |
+| 8 | 10 | 40 | 0.1 from epoch 1000 | 1 to 0.7 | 0.0003 |
+| 9 | 40 | 80 | 0 | 5 to 0.5 | 0.0003 |
+| 10 | 10 | 20 | 0 | 1 to 0.7 | 0.001 |
+| 11 | 40 | 80 | 0.1 from epoch 1000 | 1 to 0.7 | 0.0003 |
 
 ## What stays fixed
 
-As `workbench/scripts/train/grid_2026_10_30.sh`: patch 48, the official
-split of each dataset, `EPOCH=3000`, `A=2`, `DROPOUT=0`, `NOISE=0`,
-`KEEP_BEST=1` with the best-of-val-epoch rule, the native frame rate,
-and one training repeat per configuration.
+The fixed settings are those of the grid of 2026-10-30:
 
-## Datasets
+- Patch 48, the official split of each dataset, and `EPOCH=3000`.
+- `A=2`, `DROPOUT=0` and `NOISE=0`.
+- `KEEP_BEST=1` with the best-of-val-epoch rule.
+- The native frame rate, and one repeat for each job.
 
-| dataset | split | stem |
-|---|---|---|
-| se | official | se-234clips-12fps-mo3-p48 |
-| havid | official | havid-roles-140clips-15fps-mo3-p48 |
-| vidvrd | official | vidvrd-official269-30fps-mo3-p48 |
-| kit3d | fold s4, val s3 | kit3d-roles199-30fps-mo3-p48 |
+The datasets are se, havid, vidvrd and kit3d. The kit3d runs use the
+fold s4 with the val fold s3.
 
-All four npz files already exist on disk (measured 2026-11-27,
-`ls data/npz/video/vidvrd/overfit/`), so `submit.sh` bakes nothing new.
+All four npz files already exist on disk (measured 2026-11-27 with
+`ls data/npz/video/vidvrd/overfit/`), so the jobs bake nothing new.
 
-## The choice of the best configuration
+## The two stages
 
-The choice uses the validation loss only, never a test number. Each run
-writes its validation curve to `training_history.csv` and its best
-epoch to `best_epoch.json`, in its own `RUNS_ROOT`.
+**Stage 1.** Each dataset trains the 12 configurations, 48 jobs in total.
+Each job gets `SEED` set to the index of its configuration, 0 to 11.
+`SEED` seeds `random`, numpy and the TensorFlow graph
+(`model/train/seeding.py`). A rerun on a GPU can still differ, and this is
+not tested.
 
-## The dry run
+**Stage 2.** Each dataset reruns its two best configurations with `SEED`
+100 and 101, so 4 jobs for each dataset and 16 jobs in total. The choice
+of the two uses one key: `best_val_BCE` in `best_epoch.json` of each
+stage-1 run. `select_best.py` never opens `test_metrics.json`, so no test
+number enters the choice (`tests/test_select_best.py` checks this with a
+`test_metrics.json` that is not valid JSON).
 
-`DRY_RUN=1 bash runs/experiments/search_2026_11_27/submit.sh`, run from
-the public root on 2026-11-27, printed 48 `sbatch` command lines and 48
-`DRY` markers, one pair per dataset and configuration. No job was
-submitted. The full output sits in `task-G-report.md` beside the brief.
-The first line:
+**The winner.** The winner of a dataset has the lowest mean of
+`best_val_BCE` over three runs. The three runs are the run of stage 1 and
+the two reruns. The command `select_best.py winner` prints the values, the
+means and the winner as JSON. Name a winner only after stage 2 ends.
 
-    sbatch --job-name=s-se-cfg0 --export="ALL,DATASET=se,STEM=se-234clips-12fps-mo3-p48,FPS=12,PATCH=48,EPOCH=3000,TIME=16:00:00,SPLIT=clip,REPEATS=1,RUNS_ROOT=out/search-2026-11-27/se/official/cfg0,IDS_FILE=workbench/scripts/train/rung_ids/se-f6.txt,SPLIT_VAL_FILE=.../se-official-val.txt,SPLIT_TEST_FILE=.../se-official-test.txt,ARM_ARGS=KEEP_BEST=1 A=2 DROPOUT=0 NOISE=0 P=40 U=20 LR=0.0003 ZEROSUPPRESS=0.0 KEEP_BEST_FROM=0 MAX_TEMPERATURE=1.0 MIN_TEMPERATURE=0.7 SEED=0" workbench/scripts/train/train_rung.sh
+The two zero-suppression values count the best epoch from epoch 0 and
+from epoch 1000 (`KEEP_BEST_FROM`). The grid of 2026-10-30 does the same,
+and the search keeps it. A configuration of the search therefore chooses
+its best epoch from a different range, depending on its zero-suppression.
 
-This repository never runs `sbatch` outside a proposal that the author
-approves.
+A job that reaches its time limit leaves no `best_epoch.json`. The
+training stops with the signal exception. Then `nn_task` saves the last
+weights (`model/train/hyperparameters.py`). The restore of the best
+weights does not run (`model/model.py`, after the epoch loop). This comes
+from reading the code and is not tested.
+
+`select_best.py` stops with a status of 1 on such a run, and it does not
+skip it. The option `top --allow-missing` ranks the runs that exist.
+
+## Commands
+
+Run each stage once, from the public root. A dry run prints the jobs and
+submits none:
+
+    LOG="${TMPDIR}/search-dry.log" DRY_RUN=1 STAGE=1 \
+        bash runs/experiments/search_2026_11_27/submit.sh
+
+Ask the author before a real run. A real run writes the job ids to the
+file that `LOG` names. The file starts with a header line of the date, the
+stage and the git commit:
+
+    STAGE=1 bash runs/experiments/search_2026_11_27/submit.sh
+
+When every job of stage 1 ends, check the choice, then submit stage 2:
+
+    python3 runs/experiments/search_2026_11_27/select_best.py top \
+        --root out/search-2026-11-27 \
+        --configs runs/experiments/search_2026_11_27/configs.json
+    STAGE=2 bash runs/experiments/search_2026_11_27/submit.sh
+
+When every job of stage 2 ends, name the winners:
+
+    python3 runs/experiments/search_2026_11_27/select_best.py winner \
+        --root out/search-2026-11-27 \
+        --configs runs/experiments/search_2026_11_27/configs.json
+
+`tests/test_search_submit.py` runs `submit.sh` by dry run, with a fake
+`sbatch`, for both stages. It checks the job count, the seeds, the time
+limits and the folders of the runs.
 
 ## The cost estimate
 
-`sacct -j <ids> -X -o JobID,Elapsed,MaxRSS,State,AllocTRES` on the
-must-grid job ids of `workbench/notes/thesis/TRAINING-RUNS.md`, section
-"The must grid, 2026-10-30" (measured 2026-11-27):
+The grid of 2026-10-30 holds 57 runs, and every one of them wrote
+`test_metrics.json` (measured 2026-12-02 in `out/grid-2026-10-30`). Each
+run writes `baseline.json` before it trains and `test_metrics.json` after
+the test scoring. The difference of the two modification times is the time
+of the run, without the start of the job. Strength: `derived`.
 
-| job id | what it is | elapsed | state |
+Two of the 57 runs also have a Slurm elapsed time: 3.57 and 6.14 hours.
+Their modification times give 3.49 and 6.05 hours. The values from the
+modification times are 0.08 and 0.09 hours lower, and this is the start
+of the job. Two runs are a small check.
+
+| dataset | runs | min (h) | median (h) | max (h) |
+|---|---|---|---|---|
+| se | 12 | 3.22 | 5.42 | 6.18 |
+| havid | 12 | 2.74 | 3.24 | 5.77 |
+| vidvrd | 12 | 3.49 | 3.69 | 6.77 |
+| kit3d, five folds | 21 | 8.28 | 10.96 | 18.93 |
+| kit3d, fold s4 only | 9 | 8.44 | 15.93 | 18.12 |
+
+The grid used P 20, U 40 and the learning rate 0.001 in every run. This
+search varies P up to 40 and U up to 80. That may change the time of one
+run, and this is not measured. Strength: `guess`.
+
+The time limit of each job is at least twice the longest run of its
+dataset. The gpu partition allows 2 days at most (`sh_part`, measured
+2026-12-02).
+
+| dataset | time limit | longest run (h) | limit divided by longest run |
 |---|---|---|---|
-| 50346963 to 50346994 (19 ids) | the must-grid launcher jobs: bake, then submit | 16 to 29 seconds, except the VidVRD zs0 launcher 50346967 at 6:16 | COMPLETED |
-| 50346742 | the smoke launcher (2-epoch SE) | 16 seconds | COMPLETED |
-| 50347204 | the smoke training job (2-epoch SE) | 5:34 | COMPLETED |
-| 50350480 | VidVRD zsD0.1 rep1, 3,000 epochs, official split | 3:33:56 | COMPLETED |
-| 50350485 | VidVRD zsD0.1 rep2, 3,000 epochs, official split | 6:08:28 | COMPLETED |
+| se | 14:00:00 | 6.18 | 2.26 |
+| havid | 12:00:00 | 5.77 | 2.08 |
+| vidvrd | 14:00:00 | 6.77 | 2.07 |
+| kit3d | 2-00:00:00 | 18.93 | 2.54 |
 
-The launcher jobs only bake and submit, so their elapsed time is not a
-training cost. Every npz this search needs already exists on disk, so
-`submit.sh` bakes nothing. The smoke job trains 2 epochs only, so it
-does not scale to `EPOCH=3000` by a simple multiple.
+The next table gives GPU-hours, the sum over independent jobs. It uses the
+median of the fold s4 for kit3d and the longest run of all folds for the
+maximum. The 12 runs of stage 1 and the 4 runs of each dataset in stage 2
+give:
 
-**Only VidVRD has a measured, full 3,000-epoch training job under the
-must grid.** `workbench/notes/thesis/TRAINING-RUNS.md` states, in the
-section "Memory of the VidVRD end step": "Only the two VidVRD zsD0.1
-repeats above have a result on disk. The rest of this section records
-the launch only." Its two repeats measure 3.57 and 6.14 hours.
+| dataset | stage 1, median | stage 1, maximum | stage 2, median | stage 2, maximum |
+|---|---|---|---|---|
+| se | 65.0 | 74.2 | 21.7 | 24.7 |
+| havid | 38.9 | 69.3 | 13.0 | 23.1 |
+| vidvrd | 44.2 | 81.2 | 14.7 | 27.1 |
+| kit3d | 191.1 | 227.2 | 63.7 | 75.7 |
+| total | 339.3 | 451.9 | 113.1 | 150.6 |
 
-For se, havid and kit3d, this README has no measured 3,000-epoch
-training job id to query. The nearest reference is the cost table of
-the learnability grid of 2026-10-09, in the same file, also measured at
-E=3000. `git blame` shows that this table was written 2026-10-30 and
-not touched since:
-
-| dataset | elapsed range (h), 2026-10-09 grid |
-|---|---|
-| SE | 3.7 to 7.3 |
-| HA-ViD | 3.3 to 6.2 |
-| KIT | 8.7 to 17.2 |
-| VidVRD | 3.3 to 5.9 |
-
-This range agrees with the must-grid VidVRD measurement, 3.57 to 6.14
-hours, so the table is a reasonable guide for the other three datasets.
-Strength: `inferred`, from a different grid at the same epoch count,
-not `measured` here. P and U vary across this search and may change
-the time of one run. This estimate does not account for that.
-Strength of that part: `guess`.
-
-Using the high end of the table for se, havid and kit3d, and the
-measured high end for VidVRD, 12 runs per dataset:
-
-| dataset | per run (h), low to high | 12 runs (h), low to high |
-|---|---|---|
-| se | 3.7 to 7.3 | 44.4 to 87.6 |
-| havid | 3.3 to 6.2 | 39.6 to 74.4 |
-| vidvrd | 3.57 to 6.14 (measured) | 42.8 to 73.7 |
-| kit3d | 8.7 to 17.2 | 104.4 to 206.4 |
-| total, 48 runs | | 231.2 to 442.1 |
-
-This total is GPU-hours, the sum across 48 independent jobs. Slurm runs
-jobs on separate GPUs when they are free. The wall-clock time to finish
-the whole search is therefore less than this sum, and it depends on
-the partition's free capacity at submit time.
-
-`submit.sh` keeps the `TIME` budget of `grid_2026_10_30.sh`: `16:00:00`
-for se and havid, `1-12:00:00` for vidvrd and kit3d. Every high-end
-estimate above sits under its budget, with a margin of at least 2
-times.
-
-## To submit for real
-
-Ask the author first. Then run, from the public root:
-
-    bash runs/experiments/search_2026_11_27/submit.sh
-
-The job ids go to `workbench/eval/training/2026-11-27-search/submit.log`.
+Both stages together need 452.4 GPU-hours at the median and 602.6 at the
+maximum. Slurm runs jobs on separate GPUs when they are free. The
+wall-clock time is therefore less than these sums, and it depends on the
+free capacity of the partition.
