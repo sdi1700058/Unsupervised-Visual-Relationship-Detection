@@ -1,4 +1,4 @@
-"""The planning tasks: a start frame and a goal frame of one test clip.
+"""The planning tasks: a start frame and a goal frame of one clip.
 
 A task is (clip, i, j) with i < j (spec section 4). The general rule takes
 j = i + k for each k in `KS`, where the two frames have different latents.
@@ -11,14 +11,19 @@ HA-ViD and KIT need whole-take files that do not exist, so this module does
 not make them::
 
     .venv-local/bin/python -m planner.tasks --dataset se --export E.npz \
-        --run RUN_DIR --oracle ORACLE.npz --out tasks_se.json [--seed 0]
+        --run RUN_DIR --oracle ORACLE.npz --out tasks_se.json [--seed 0] \
+        [--clips test|testval|val]
+
+With `--clips val`, the tasks come from the validation clips only. Use them
+for a grid search and for the choice of a parameter. The default `test` gives
+the tasks of the final table. Every clip set follows the same rules.
 """
 
 import json
 
 import numpy as np
 
-from metrics.sources import clip_of, frame_of
+from metrics.sources import CLIP_SPLITS, clip_of, frame_of
 
 KS = (2, 4, 7, 14)
 PER_RULE = 20
@@ -231,14 +236,16 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--per-rule", type=int, default=PER_RULE)
-    ap.add_argument("--clips", default="test", choices=("test", "testval"))
+    ap.add_argument("--clips", default="test", choices=sorted(CLIP_SPLITS),
+                    help="the clips of the tasks: test, test and val, or val "
+                    "only (the clips for a grid search and a choice)")
     a = ap.parse_args(argv)
     frame_ids = [str(f) for f in np.load(a.export)["frame_ids"]]
     oracle = np.load(a.oracle)
     if [str(f) for f in oracle["frame_ids"]] != frame_ids:
         raise SystemExit("the oracle export has other frames than the export")
     split = row_split(frame_ids, read_split(a.run))
-    keep = ("test",) if a.clips == "test" else ("test", "val")
+    keep = CLIP_SPLITS[a.clips]
     clips = sorted(set(clip_of(f) for f, s in zip(frame_ids, split) if s in keep))
     truth = dataset_spec(a.dataset, export=a.export, run=a.run,
                          truth=a.truth)["truth"]
