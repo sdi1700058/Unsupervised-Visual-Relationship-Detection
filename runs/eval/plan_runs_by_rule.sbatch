@@ -16,8 +16,12 @@
 # Inputs: DS, OUT and RULES. Optional: PLANS (default plans_10m), SETUP
 # (default weakest_train), PLANNER (default blind), TIME_LIMIT (default 10m),
 # MEMORY_LIMIT (default 8G), SOURCES_LIST, PER_RULE, TASKS (a task file of planner/tasks.py,
-# the same tasks for every source). Run evaluate.sbatch first for runs.txt and
-# the oracle source.
+# the same tasks for every source), CLIPS (test, testval or val, default test).
+# CLIPS=val plans the validation clips only, and the plan files end in _val.
+# Use it for a grid search and for the choice of a parameter. Give a val run
+# its own PLANS folder, for example PLANS=plans_val, so that its work files do
+# not meet those of a test run. A TASKS file made with --clips val needs
+# CLIPS=val. Run evaluate.sbatch first for runs.txt and the oracle source.
 #SBATCH --job-name=plan-rule
 #SBATCH --partition=normal
 #SBATCH --cpus-per-task=1
@@ -39,10 +43,16 @@ source="${SOURCES[$((i / ${#RULE_LIST[@]}))]}"
 rule="${RULE_LIST[$((i % ${#RULE_LIST[@]}))]}"
 setup="${SETUP:-weakest_train}"
 planner="${PLANNER:-blind}"
+clips="${CLIPS:-test}"
+case "${clips}" in
+    test|testval|val) ;;
+    *) echo "FATAL: CLIPS is ${clips}, use test, testval or val" >&2; exit 2 ;;
+esac
 
 mapfile -t RUNS < "${OUT}/runs.txt"
 args=(--dataset "${DS}" --setups "${setup}" --planners "${planner}" --rules "${rule}"
       --time-limit "${TIME_LIMIT:-10m}" --memory-limit "${MEMORY_LIMIT:-8G}"
+      --clips "${clips}"
       --out "${OUT}/${PLANS:-plans_10m}/${source}/${setup}_${planner}_${rule}")
 [[ -n "${PER_RULE:-}" ]] && args+=(--per-rule "${PER_RULE}")
 [[ -n "${TASKS:-}" ]] && args+=(--tasks "${TASKS}")
