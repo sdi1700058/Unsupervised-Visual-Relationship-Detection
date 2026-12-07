@@ -18,6 +18,9 @@ same for every source. With `--clips val`, the tasks come from the validation
 clips only, and the file stem ends in `_val`. Use val for a grid search and
 for the choice of a parameter. A task file made with `--clips val` needs
 `--clips val`, and a task file of another clip set cannot go with `--clips val`.
+The setups of the scope all learn from the test transitions too. So with
+`--clips val`, the default `--setups` is the two train setups, and a setup of
+the scope all stops the run.
 """
 
 import argparse
@@ -30,6 +33,24 @@ from metrics.sources import CLIP_SPLITS, GT_SOURCES, clip_of, \
     load_oracle_source, load_source, read_split, row_split
 from planner import operators, sas, tasks
 from planner.pddl.planner import replay
+
+
+def stop_on_test_leak(task_splits, setups):
+    """Stop when val tasks meet a setup that learns from the test clips.
+
+    A setup of the scope all (`weakest_all`, `ama1_all`) mines its operators
+    from every transition, the test transitions too. A grid search and the
+    choice of a parameter use the validation clips, so they need the setups
+    that learn from the train clips only.
+    """
+    if tuple(task_splits) != ("val",):
+        return
+    leaky = [x for x in setups if x.split("_")[-1] != "train"]
+    if leaky:
+        raise SystemExit(
+            "the clip set val needs setups that learn from the train clips "
+            "only, but %s learn from all clips, the test clips too. Use "
+            "weakest_train or ama1_train." % ", ".join(leaky))
 
 
 def plan_task(z, task, ops, planner, out_dir, time_limit, memory_limit,
@@ -89,6 +110,7 @@ def run(dataset, latents, frame_ids, split, docs, labels, labels_aa, setups,
         by_rule = tasks.all_tasks(dataset, frame_ids, z, labels, labels_aa,
                                   docs, test_clips, seed=seed,
                                   per_rule=per_rule, ks=ks)
+    stop_on_test_leak(task_splits, setups)
     if rules:
         unknown = sorted(set(rules) - set(by_rule))
         if unknown:
@@ -193,7 +215,9 @@ def main(argv=None):
     ap.add_argument("--oracle", help="the oracle export, for --source oracle, "
                     "gt_values or gt_objects")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--setups", nargs="+", default=list(operators.SETUPS))
+    ap.add_argument("--setups", nargs="+",
+                    help="the operator setups. The default is the four "
+                    "setups, and for --clips val the two train setups")
     ap.add_argument("--planners", nargs="+", default=list(sas.PLANNERS))
     ap.add_argument("--time-limit", default="10m")
     ap.add_argument("--memory-limit", default="8G")
@@ -204,6 +228,10 @@ def main(argv=None):
                     "only (for a grid search and a choice)")
     ap.add_argument("--tasks", help="a task file, the same for every source")
     a = ap.parse_args(argv)
+    if a.setups is None:
+        a.setups = [x for x in operators.SETUPS
+                    if a.clips != "val" or x.endswith("_train")]
+    stop_on_test_leak(CLIP_SPLITS[a.clips], a.setups)
     if a.tasks:
         made = tasks.task_file_clips(a.tasks)
         # An old pair (a test file with testval, or the reverse) keeps its

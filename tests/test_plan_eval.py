@@ -6,6 +6,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -164,9 +165,9 @@ class ClipSetTests(unittest.TestCase):
                                        sources.read_split(self.fx["run"]))
         self.docs = dict((c, {}) for c in ("c%d" % n for n in range(6)))
 
-    def run_val(self, **kw):
+    def run_val(self, setups=("weakest_train",), **kw):
         return pe.run("vidvrd", self.fx["latents"], self.frame_ids,
-                      self.split, self.docs, None, None, ("weakest_train",),
+                      self.split, self.docs, None, None, setups,
                       ("blind",), self.root, "60s", "2G", per_rule=3, seed=0,
                       ks=(2,), **kw)
 
@@ -205,7 +206,7 @@ class ClipSetTests(unittest.TestCase):
 
     def main_args(self, clips, tasks_path=None):
         out = os.path.join(self.root, "out_" + clips)
-        os.makedirs(out)
+        os.makedirs(out, exist_ok=True)
         args = ["--dataset", "vidvrd", "--export", self.fx["export"],
                 "--run", self.fx["run"], "--truth", self.fx["truth"],
                 "--out", out, "--setups", "weakest_train", "--planners",
@@ -249,6 +250,91 @@ class ClipSetTests(unittest.TestCase):
         pe.main(args)
         self.assertTrue(os.path.exists(
             os.path.join(out, "plans_vidvrd_learned_test.json")))
+
+    def fake_run(self):
+        """A stand-in for `pe.run` that records its setups and plans nothing."""
+        seen = {}
+
+        def run(*args, **kw):
+            seen["setups"] = tuple(args[7])
+            seen["task_splits"] = kw.get("task_splits")
+            return {"records": [], "traces": {}}
+        return seen, mock.patch.object(pe, "run", run)
+
+    def test_val_without_setups_takes_the_train_setups_only(self):
+        seen, patch = self.fake_run()
+        out, args = self.main_args("val")
+        i = args.index("--setups")
+        del args[i:i + 2]
+        with patch:
+            pe.main(args)
+        self.assertEqual(seen["setups"], ("weakest_train", "ama1_train"))
+
+    def test_the_other_clip_sets_without_setups_take_the_four_setups(self):
+        from planner import operators
+        for clips in ("test", "testval"):
+            seen, patch = self.fake_run()
+            out, args = self.main_args(clips)
+            i = args.index("--setups")
+            del args[i:i + 2]
+            with patch:
+                pe.main(args)
+            self.assertEqual(seen["setups"], tuple(operators.SETUPS), clips)
+
+    def test_val_with_an_all_setup_stops_and_says_why(self):
+        for setups in (["weakest_all"], ["ama1_all", "weakest_train"],
+                       ["weakest_train", "weakest_all", "ama1_train",
+                        "ama1_all"]):
+            seen, patch = self.fake_run()
+            out, args = self.main_args("val")
+            args[args.index("--setups") + 1:args.index("--setups") + 2] = \
+                setups
+            with patch, self.assertRaises(SystemExit) as stop:
+                pe.main(args)
+            message = str(stop.exception.code)
+            self.assertIn("train clips only", message)
+            self.assertIn("test clips", message)
+            for setup in setups:
+                if setup.endswith("_all"):
+                    self.assertIn(setup, message)
+            self.assertNotIn("setups", seen)
+
+    def test_val_with_the_train_setups_runs(self):
+        seen, patch = self.fake_run()
+        out, args = self.main_args("val")
+        args[args.index("--setups") + 1:args.index("--setups") + 2] = [
+            "weakest_train", "ama1_train"]
+        with patch:
+            pe.main(args)
+        self.assertEqual(seen["setups"], ("weakest_train", "ama1_train"))
+
+    def test_the_old_clip_sets_still_take_an_all_setup(self):
+        for clips in ("test", "testval"):
+            seen, patch = self.fake_run()
+            out, args = self.main_args(clips)
+            args[args.index("--setups") + 1:args.index("--setups") + 2] = [
+                "weakest_all"]
+            with patch:
+                pe.main(args)
+            self.assertEqual(seen["setups"], ("weakest_all",), clips)
+
+    def test_run_stops_on_val_tasks_with_an_all_setup(self):
+        with self.assertRaises(SystemExit) as stop:
+            self.run_val(setups=("ama1_all",), task_splits=("val",))
+        self.assertIn("train clips only", str(stop.exception.code))
+        # A task file of the clip set val counts as val tasks.
+        path = self.make_task_file("val")
+        with self.assertRaises(SystemExit):
+            pe.run("vidvrd", self.fx["latents"], self.frame_ids, self.split,
+                   self.docs, None, None, ("weakest_all",), ("blind",),
+                   self.root, "60s", "2G", per_rule=3, seed=0, ks=(2,),
+                   task_file=path)
+        # test and testval tasks keep the all setups.
+        res = pe.run("vidvrd", self.fx["latents"], self.frame_ids, self.split,
+                     self.docs, None, None, ("weakest_all",), ("blind",),
+                     self.root, "60s", "2G", per_rule=3, seed=0, ks=(2,),
+                     task_splits=("test", "val"))
+        self.assertTrue(res["records"])
 
     def test_main_takes_a_task_file_of_val_with_clips_val(self):
         out, args = self.main_args("val", self.make_task_file("val"))
