@@ -1041,6 +1041,36 @@ class TestValFactBlocks(unittest.TestCase):
 
 
 @NEED_BOTH
+class TestValClipsWithNoInstance(unittest.TestCase):
+    """A val clip with no true instance has no val rows, and the metrics
+    file says so. `ivt_eval` does the same (see its tests)."""
+
+    def test_val_is_skipped_in_the_rows_and_the_fact_blocks(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        spec = _toy_rung(tmp)
+        with open(os.path.join(spec["truth"], "v1.json"), "w") as f:
+            json.dump(_doc("v1", relations=()), f)
+        path = _fact_export(tmp, ["s1", "v1"])
+        m = te.run_dataset(spec, os.path.join(tmp, "out"),
+                           te.pinned_evaluator(te.OFFICIAL),
+                           fact_export_path=path)
+        self.assertEqual(sorted(set(r["clips"] for r in m["rows"])),
+                         ["test", "testval"])
+        self.assertEqual(sorted(m["self_check"]), ["test", "testval"])
+        self.assertEqual(m["val_skipped"], "no val clip holds a true instance")
+        for key in ("fact", "fact_check"):
+            self.assertEqual(sorted(m[key]), ["test", "testval"])
+
+    def test_a_val_clip_with_an_instance_gives_no_val_skipped_key(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        m = te.run_dataset(_toy_rung(tmp), os.path.join(tmp, "out"),
+                           te.pinned_evaluator(te.OFFICIAL))
+        self.assertNotIn("val_skipped", m)
+
+
+@NEED_BOTH
 class TestRungWithNoValClip(unittest.TestCase):
 
     def test_the_run_has_no_val_rows_and_the_old_rows(self):

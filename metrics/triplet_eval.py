@@ -327,10 +327,20 @@ def clipset_members(split, clipset):
     return [c for name in CLIP_SPLITS[clipset] for c in split[name]]
 
 
-def active_clipsets(split):
+VAL_SKIPPED = "no val clip holds a true instance"
+
+
+def active_clipsets(split, has_truth=None):
     """The clip sets of `CLIPSETS` that a split can score. A split with no
-    validation clip has no val set. test and testval stay as they were."""
-    return [c for c in CLIPSETS if c != "val" or split["val"]]
+    validation clip has no val set. With `has_truth`, a function from a clip
+    to True when the clip holds a true instance, val also drops when no val
+    clip holds one. test and testval stay as they were."""
+    def scorable(clipset):
+        if clipset != "val":
+            return True
+        return bool(split["val"]) and (
+            has_truth is None or any(has_truth(c) for c in split["val"]))
+    return [c for c in CLIPSETS if scorable(c)]
 
 
 def read_split(path):
@@ -815,7 +825,7 @@ def fact_block(docs, truth, split, evaluate, export):
     held = split["test"] + split["val"]
     predictions = fact_predictions(docs, export, held)
     out = {}
-    for clipset in active_clipsets(split):
+    for clipset in active_clipsets(split, lambda c: bool(truth[c])):
         members = clipset_members(split, clipset)
         gt = dict((c, truth[c]) for c in members)
         scored = [c for c in members if gt[c]]
@@ -899,6 +909,11 @@ def run_dataset(spec, out_dir, official, crosscheck=None,
     truth = dict((clip, relation_instances(docs[clip])) for clip in held)
     dropped = sum(len(docs[c].get("relation_instances", [])) - len(truth[c])
                   for c in held)
+    # A new clip set must not stop a run that worked before: a val set with
+    # no true instance is left out, and the metrics file says so.
+    clipsets = active_clipsets(split, lambda c: bool(truth[c]))
+    val_skipped = (VAL_SKIPPED if split["val"] and "val" not in clipsets
+                   else None)
 
     prior = TripletPrior()
     for clip in split["train"]:
@@ -923,7 +938,7 @@ def run_dataset(spec, out_dir, official, crosscheck=None,
     # The clip set val has its own m1_fit: its map is fitted on the val
     # clips, so that no test clip enters a score of val.
     val_fit = probe_val = None
-    if split["val"]:
+    if "val" in clipsets:
         val_fit, diag = probe_predictions(
             docs, export, split, vocabulary, "m1_fit", train=train,
             rows=rows_held, fit="val")
@@ -982,16 +997,11 @@ def run_dataset(spec, out_dir, official, crosscheck=None,
     evaluate = official[0]
     rows = []
     self_check = {}
-    val_skipped = None
-    for clipset in active_clipsets(split):
+    for clipset in clipsets:
         members = clipset_members(split, clipset)
         gt = dict((c, truth[c]) for c in members)
         scored = [c for c in members if gt[c]]
         if not scored:
-            if clipset == "val":
-                # A new clip set must not stop a run that worked before.
-                val_skipped = "no val clip holds a true instance"
-                continue
             raise SystemExit("%s %s: no clip holds a true instance"
                              % (name, clipset))
         uncut = score(evaluate, gt, files["perfect"], top_returns=None)

@@ -519,6 +519,34 @@ class TestValRows(unittest.TestCase):
 
 
 @NEED_IVT
+class TestValClipsWithNoInstance(unittest.TestCase):
+    """A val clip with no true instance has no val rows, and the metrics
+    file says so, as `triplet_eval` does."""
+
+    def test_val_is_skipped_in_the_rows_and_the_fact_blocks(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        spec = _ivt_rung(tmp)
+        with open(os.path.join(spec["truth"], "v1.json"), "w") as f:
+            json.dump(_doc("v1", relations=()), f)
+        path = _ivt_fact_export(tmp, ["s1", "v1"])
+        m = ie.run_dataset(spec, os.path.join(tmp, "out"), fact_export=path)
+        self.assertEqual(sorted(set(r["clips"] for r in m["rows"])),
+                         ["test", "testval"])
+        self.assertEqual(m["val_skipped"], "no val clip holds a true instance")
+        for key in ("fact", "fact_check"):
+            self.assertEqual(sorted(m[key]), ["test", "testval"])
+        self.assertTrue(m["agree"])
+        self.assertTrue(m["self_check"])
+
+    def test_a_val_clip_with_an_instance_gives_no_val_skipped_key(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        m = ie.run_dataset(_ivt_rung(tmp), os.path.join(tmp, "out"))
+        self.assertNotIn("val_skipped", m)
+
+
+@NEED_IVT
 class TestNoValClip(unittest.TestCase):
 
     def test_a_rung_with_no_val_clip_has_no_val_rows(self):

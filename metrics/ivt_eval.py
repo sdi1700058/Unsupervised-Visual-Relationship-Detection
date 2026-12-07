@@ -383,7 +383,7 @@ def fact_pair_block(docs, truth, split, classes, table, column, frames,
     aps = dict((c, clip_component_aps(truth[c], scores[c], table))
                for c in held)
     out = {}
-    for clipset in te.active_clipsets(split):
+    for clipset in te.active_clipsets(split, lambda c: bool(truth[c].any())):
         clips = fe.members(split, clipset)
         pairs = [(truth[c], scores[c]) for c in clips]
         package = package_scores(pairs, table)
@@ -452,8 +452,11 @@ def run_dataset(spec, out_dir, fact_export=None):
         for c in held)) for predictor in PREDICTORS)
     # The clip set val has its own m1_fit, fitted on the val clips, so that
     # no test clip enters a score of val. The other routes fit on train.
+    clipsets = te.active_clipsets(split, lambda c: bool(truth[c].any()))
+    val_skipped = (te.VAL_SKIPPED if split["val"] and "val" not in clipsets
+                   else None)
     val_fit_scores = val_fit_aps = None
-    if split["val"]:
+    if "val" in clipsets:
         fitted = readout_rows(rung, vocabulary, "m1_fit", train, held_probe,
                               fit="val")
         low = min([0.0] + [float(s.min()) for _, s in fitted.values()
@@ -466,7 +469,7 @@ def run_dataset(spec, out_dir, fact_export=None):
             (c, clip_component_aps(truth[c], val_fit_scores[c], table))
             for c in split["val"])
     rows_out = []
-    for clipset in te.active_clipsets(split):
+    for clipset in clipsets:
         clips = fe.members(split, clipset)
         for predictor in PREDICTORS:
             fitted_on_val = clipset == "val" and predictor == "m1_fit"
@@ -510,6 +513,8 @@ def run_dataset(spec, out_dir, fact_export=None):
         "agree": all(r["agree"] and r["pooled"]["agree"] for r in rows_out),
         "rows": rows_out,
     }
+    if val_skipped:
+        metrics["val_skipped"] = val_skipped
     if fact_export:
         from planner import oracle_source
         metrics["fact"] = fact_pair_block(
