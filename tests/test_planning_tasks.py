@@ -112,5 +112,100 @@ class TaskTests(unittest.TestCase):
                 pt.read_task_file(path, self.f, dataset="kit")
 
 
+def write_split_fixture(root, clips=None):
+    """A run folder, an export, an oracle export and a truth folder for six
+    clips of eight frames: c0 to c2 train, c3 and c4 val, c5 test."""
+    import json
+    import os
+    clips = clips or ["c%d" % n for n in range(6)]
+    frame_ids = ["%s/%06d" % (c, t) for c in clips for t in range(8)]
+    run = os.path.join(root, "run")
+    os.makedirs(run)
+    info = {"clips": {"train": 3, "val": 2, "test": 1},
+            "val_clips": clips[3:5], "test_clips": clips[5:]}
+    with open(os.path.join(run, "loaded_videos.json"), "w") as f:
+        json.dump({"video_ids": clips, "split_info": info}, f)
+    export = os.path.join(root, "export.npz")
+    latents = np.zeros((len(frame_ids), 3), dtype=np.int8)
+    latents[:, 0] = (np.arange(len(frame_ids)) // 3) % 2
+    np.savez(export, frame_ids=np.array(frame_ids), latents=latents)
+    oracle = os.path.join(root, "oracle.npz")
+    np.savez(oracle, frame_ids=np.array(frame_ids), latents=latents)
+    truth = os.path.join(root, "truth")
+    os.makedirs(truth)
+    for c in clips:
+        with open(os.path.join(truth, c + ".json"), "w") as f:
+            json.dump({}, f)
+    return {"run": run, "export": export, "oracle": oracle, "truth": truth,
+            "frame_ids": frame_ids, "latents": latents}
+
+
+class ClipSetTests(unittest.TestCase):
+    """`--clips val` draws the tasks from the validation clips only."""
+
+    def make(self, clips):
+        import json
+        import os
+        import tempfile
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        fx = write_split_fixture(d.name)
+        out = os.path.join(d.name, "tasks.json")
+        pt.main(["--dataset", "vidvrd", "--export", fx["export"], "--run",
+                 fx["run"], "--oracle", fx["oracle"], "--truth", fx["truth"],
+                 "--out", out, "--seed", "3", "--per-rule", "500",
+                 "--clips", clips])
+        with open(out) as f:
+            return json.load(f), fx
+
+    @staticmethod
+    def clips_of(doc):
+        return sorted(set(t["clip"] for ts in doc["tasks"].values()
+                          for t in ts))
+
+    def test_val_draws_the_tasks_from_the_validation_clips_only(self):
+        doc, _ = self.make("val")
+        self.assertEqual(self.clips_of(doc), ["c3", "c4"])
+        self.assertEqual(doc["clips"], "val")
+        self.assertEqual(doc["seed"], 3)
+
+    def test_the_old_clip_sets_keep_their_clips(self):
+        self.assertEqual(self.clips_of(self.make("test")[0]), ["c5"])
+        self.assertEqual(self.clips_of(self.make("testval")[0]),
+                         ["c3", "c4", "c5"])
+
+    def test_the_test_tasks_do_not_depend_on_the_val_option(self):
+        doc, fx = self.make("test")
+        frame_ids = fx["frame_ids"]
+        want = pt.all_tasks("vidvrd", frame_ids, fx["latents"], None, None,
+                            dict((c, {}) for c in ("c3", "c4", "c5")),
+                            ["c5"], seed=3, per_rule=500)
+        got = dict((name, [(t["clip"], t["i"], t["j"]) for t in ts])
+                   for name, ts in doc["tasks"].items())
+        self.assertEqual(got, dict(
+            (name, [(t["clip"], t["i"], t["j"]) for t in ts])
+            for name, ts in want.items()))
+
+    def test_the_general_tasks_of_val_need_a_change_of_truth(self):
+        doc, fx = self.make("val")
+        rows = pt.clip_rows(fx["frame_ids"])
+        z = fx["latents"]
+        for name, ts in doc["tasks"].items():
+            if not name.startswith("general"):
+                continue
+            for t in ts:
+                fr = rows[t["clip"]]
+                self.assertTrue((z[fr[t["i"]]] != z[fr[t["j"]]]).any())
+        # Two val clips of eight frames hold 12 pairs at k = 2. Some pairs
+        # have equal latents, so the condition must leave some out.
+        self.assertTrue(0 < len(doc["tasks"]["general_k2"]) < 12)
+
+    def test_val_has_no_task_with_a_test_or_train_clip(self):
+        doc, _ = self.make("val")
+        for ts in doc["tasks"].values():
+            for t in ts:
+                self.assertNotIn(t["clip"], ("c0", "c1", "c2", "c5"))
+
+
 if __name__ == "__main__":
     unittest.main()

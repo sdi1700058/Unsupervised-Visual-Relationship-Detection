@@ -9,6 +9,9 @@ with it to 1e-9. The predictors are those of `triplet_eval.py`, plus
 searches the class table once for each component, not once for each id
 of each frame. The scores do not change, and VidVRD runs about 20 times
 faster.
+Each run scores three clip sets (`triplet_eval.CLIPSETS`): test, testval and
+val. Use the val rows for a grid search and for the choice of a parameter,
+and the test rows for the final table.
 
     .venv-local/bin/python metrics/ivt_eval.py --dataset se \\
         --out workbench/eval/triplet/<date>
@@ -287,12 +290,14 @@ def held_rows(rung, vocabulary):
                         split["test"] + split["val"], vocabulary)
 
 
-def readout_rows(rung, vocabulary, route, train=None, held=None):
+def readout_rows(rung, vocabulary, route, train=None, held=None,
+                 fit="test"):
     """`{clip: (keys, scores)}` of one readout on the test and val clips.
 
     The readouts are those of `triplet_eval.readout_scores`. `fosae_any`
     counts the predicates on for a pair, and `presence` gives 1 to each name.
-    `train` and `held` save work when a caller scores several routes.
+    `train` and `held` save work when a caller scores several routes. `fit`
+    "val" fits `m1_fit` on the val clips, for the clip set val.
     """
     split, export, docs = rung["split"], rung["export"], rung["docs"]
     P = export["P"]
@@ -313,7 +318,8 @@ def readout_rows(rung, vocabulary, route, train=None, held=None):
         Y_eval = np.vstack([held[c][2] for c in clips]
                            + [np.zeros((0, len(vocabulary)))])
         n_test = sum(len(held[c][0]) for c in split["test"])
-        scores = te.readout_scores(route, train, (X_eval, Y_eval), n_test)[0]
+        scores = te.readout_scores(route, train, (X_eval, Y_eval), n_test,
+                                   fit=fit)[0]
     out, lo = {}, 0
     for clip in clips:
         keys = held[clip][0]
@@ -366,17 +372,18 @@ def fact_pair_scores(docs, fact_export, frames, vocabulary, column,
 
 def fact_pair_block(docs, truth, split, classes, table, column, frames,
                     fact_export):
-    """`{"test", "testval"}` package and own pair AP of the fact predictor
-    on `fact_export`, the layout of `te.read_fact_export`, per-clip and
-    pooled. `frames` is the learned export's frame list of each held clip,
-    the row order of `truth` (see `fact_pair_scores`)."""
+    """`{"test", "testval", "val"}` package and own pair AP of the fact
+    predictor on `fact_export`, the layout of `te.read_fact_export`, per-clip
+    and pooled. `frames` is the learned export's frame list of each held
+    clip, the row order of `truth` (see `fact_pair_scores`). A split with no
+    val clip has no `val` key."""
     held = split["test"] + split["val"]
     scores = fact_pair_scores(docs, fact_export, frames,
                               fact_export["vocabulary"], column)
     aps = dict((c, clip_component_aps(truth[c], scores[c], table))
                for c in held)
     out = {}
-    for clipset in fe.CLIPSETS:
+    for clipset in te.active_clipsets(split, lambda c: bool(truth[c].any())):
         clips = fe.members(split, clipset)
         pairs = [(truth[c], scores[c]) for c in clips]
         package = package_scores(pairs, table)
@@ -443,13 +450,34 @@ def run_dataset(spec, out_dir, fact_export=None):
     aps = dict((predictor, dict(
         (c, clip_component_aps(truth[c], scores[predictor][c], table))
         for c in held)) for predictor in PREDICTORS)
+    # The clip set val has its own m1_fit, fitted on the val clips, so that
+    # no test clip enters a score of val. The other routes fit on train.
+    clipsets = te.active_clipsets(split, lambda c: bool(truth[c].any()))
+    val_skipped = (te.VAL_SKIPPED if split["val"] and "val" not in clipsets
+                   else None)
+    val_fit_scores = val_fit_aps = None
+    if "val" in clipsets:
+        fitted = readout_rows(rung, vocabulary, "m1_fit", train, held_probe,
+                              fit="val")
+        low = min([0.0] + [float(s.min()) for _, s in fitted.values()
+                           if s.size])
+        val_fit_scores = dict(
+            (c, probe_scores(docs[c], frames[c], fitted[c][0], fitted[c][1],
+                             vocabulary, column, low - 1.0))
+            for c in split["val"])
+        val_fit_aps = dict(
+            (c, clip_component_aps(truth[c], val_fit_scores[c], table))
+            for c in split["val"])
     rows_out = []
-    for clipset in fe.CLIPSETS:
+    for clipset in clipsets:
         clips = fe.members(split, clipset)
         for predictor in PREDICTORS:
-            pairs = [(truth[c], scores[predictor][c]) for c in clips]
+            fitted_on_val = clipset == "val" and predictor == "m1_fit"
+            by_clip = val_fit_scores if fitted_on_val else scores[predictor]
+            ap_of = val_fit_aps if fitted_on_val else aps[predictor]
+            pairs = [(truth[c], by_clip[c]) for c in clips]
             package = package_scores(pairs, table)
-            own = mean_aps([aps[predictor][c] for c in clips])
+            own = mean_aps([ap_of[c] for c in clips])
             diff = largest_difference(package, own)
             pooled_package = package_pooled_scores(pairs, table)
             pooled_own = pooled_aps(pairs, table)
@@ -485,6 +513,8 @@ def run_dataset(spec, out_dir, fact_export=None):
         "agree": all(r["agree"] and r["pooled"]["agree"] for r in rows_out),
         "rows": rows_out,
     }
+    if val_skipped:
+        metrics["val_skipped"] = val_skipped
     if fact_export:
         from planner import oracle_source
         metrics["fact"] = fact_pair_block(

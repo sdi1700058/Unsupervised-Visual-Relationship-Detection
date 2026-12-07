@@ -392,5 +392,146 @@ class CheckGuardTests(unittest.TestCase):
                 pc.main(["check", "/x/" + name, "RUN", "E.npz"])
 
 
+class ValClipSetTests(unittest.TestCase):
+    """The plan files of the clip set val go through check and summary."""
+
+    def setUp(self):
+        self.export, _ = toy_export()
+        # Clip b is a validation clip. The bound still comes from train.
+        self.split = {"a": "train", "c": "train", "b": "val"}
+        self.traces = {"0": np.array([[0, 0], [1, 0]], dtype=np.int8),
+                       "1": np.array([[0, 0], [0, 1]], dtype=np.int8)}
+        self.plans = {"task_splits": ["val"],
+                      "records": [record("0", True), record("1", True)]}
+
+    def test_the_bound_comes_from_the_train_clips_only(self):
+        res = pc.check(self.plans, self.traces, self.export, self.split,
+                       fake_decode)
+        self.assertEqual(res["motion_model"]["max_step"], 10.0)
+
+    def test_check_gives_the_same_verdicts_as_for_the_test_clip_set(self):
+        test_split = {"a": "train", "c": "train", "b": "test"}
+        want = pc.check({"task_splits": ["test"],
+                         "records": [record("0", True), record("1", True)]},
+                        self.traces, self.export, test_split, fake_decode)
+        got = pc.check(self.plans, self.traces, self.export, self.split,
+                       fake_decode)
+        self.assertEqual([r["valid"] for r in got["records"]],
+                         [r["valid"] for r in want["records"]])
+        self.assertEqual(got["ceiling"], want["ceiling"])
+
+    def test_check_keeps_the_clip_set_of_the_plans(self):
+        res = pc.check(self.plans, self.traces, self.export, self.split,
+                       fake_decode)
+        self.assertEqual(res["task_splits"], ["val"])
+
+    def test_summary_and_table_of_val_plans(self):
+        res = pc.check(self.plans, self.traces, self.export, self.split,
+                       fake_decode)
+        rows = pc.summary({"learned": res})
+        self.assertEqual((rows[0]["tasks"], rows[0]["found"],
+                          rows[0]["valid"]), (2, 1.0, 0.5))
+        self.assertIn("| r | s | blind | learned | 2 |", pc.table({"learned": res}))
+
+    def test_source_of_reads_the_file_names_of_the_clip_set_val(self):
+        for name, want in (
+                ("plans_se_learned_val.json", "learned"),
+                ("plans_se_random_seed2_val.json", "random"),
+                ("plans_se_oracle_val.json", "oracle"),
+                ("plans_se_gt_values_seed1_val.json", "gt_values"),
+                ("plans_se_gt_objects_seed0_val.json", "gt_objects"),
+                ("plans_se_learned_val_checked.json", "learned")):
+            self.assertEqual(pc.source_of("/x/" + name), want)
+
+    def write_plans(self, folder, name, task_splits):
+        path = os.path.join(folder, name + ".json")
+        doc = {"records": [{"rule": "r"}], "ceiling": {"r": 1}}
+        if task_splits is not None:
+            doc["task_splits"] = task_splits
+        with open(path, "w") as f:
+            json.dump(doc, f)
+        return path
+
+    def test_merge_joins_files_of_one_clip_set_val(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            paths = [self.write_plans(d, "a", ["val"]),
+                     self.write_plans(d, "b", ["val"])]
+            got = pc.merge(paths)
+        self.assertEqual(len(got["records"]), 2)
+        self.assertEqual(got["task_splits"], ["val"])
+
+    def test_merge_stops_when_val_meets_another_clip_set(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            val = self.write_plans(d, "v", ["val"])
+            for name, splits in (("t", ["test"]), ("tv", ["test", "val"]),
+                                 ("old", None)):
+                other = self.write_plans(d, name, splits)
+                with self.assertRaises(SystemExit) as stop:
+                    pc.merge([val, other])
+                self.assertIn("clip set", str(stop.exception.code))
+                with self.assertRaises(SystemExit):
+                    pc.merge([other, val])
+
+    def test_merge_of_the_old_clip_sets_does_not_change(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            paths = [self.write_plans(d, "t", ["test"]),
+                     self.write_plans(d, "tv", ["test", "val"]),
+                     self.write_plans(d, "old", None)]
+            got = pc.merge(paths)
+        self.assertEqual(len(got["records"]), 3)
+
+    def test_the_table_command_stops_on_sources_of_other_clip_sets(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            val = self.write_plans(d, "v", ["val"])
+            test = self.write_plans(d, "t", ["test"])
+            with self.assertRaises(SystemExit) as stop:
+                pc.main(["table", os.path.join(d, "out"),
+                         "learned=" + val, "oracle=" + test])
+            self.assertIn("clip set", str(stop.exception.code))
+
+
+class CheckCommandTests(unittest.TestCase):
+    """`check` on the files of the clip set val, with a fake decoder."""
+
+    def test_check_writes_the_checked_files_of_a_val_plans_file(self):
+        import sys
+        import tempfile
+        import types
+        from unittest import mock
+        export, _ = toy_export()
+        fake = types.ModuleType("model.latents.decode_any")
+        fake.load_decoder = lambda run_dir: "net"
+        fake.decode_boxes = lambda net, z: fake_decode(z)
+        with tempfile.TemporaryDirectory() as d:
+            run = os.path.join(d, "run")
+            os.makedirs(run)
+            with open(os.path.join(run, "loaded_videos.json"), "w") as f:
+                json.dump({"video_ids": ["a", "b", "c"], "split_info": {
+                    "clips": {"train": 2, "val": 1, "test": 0},
+                    "val_clips": ["b"], "test_clips": []}}, f)
+            exp = os.path.join(d, "export.npz")
+            np.savez(exp, **export)
+            plans = os.path.join(d, "plans_se_learned_val.json")
+            with open(plans, "w") as f:
+                json.dump({"task_splits": ["val"],
+                           "records": [record("0", True)]}, f)
+            np.savez_compressed(os.path.join(d, "plans_se_learned_val_traces.npz"),
+                                **{"0": np.array([[0, 0], [1, 0]], dtype=np.int8)})
+            with mock.patch.dict(sys.modules,
+                                 {"model.latents.decode_any": fake}):
+                pc.main(["check", plans, run, exp])
+            out = os.path.join(d, "plans_se_learned_val_checked")
+            self.assertTrue(os.path.exists(out + ".json"))
+            self.assertTrue(os.path.exists(out + ".md"))
+            with open(out + ".json") as f:
+                doc = json.load(f)
+        self.assertEqual(doc["task_splits"], ["val"])
+        self.assertIs(doc["records"][0]["valid"], True)
+
+
 if __name__ == "__main__":
     unittest.main()

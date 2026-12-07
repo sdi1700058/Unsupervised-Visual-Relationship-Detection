@@ -4,6 +4,9 @@
 The predictors use the true box tracks: `perfect`, `frequency`, and the
 `ROUTES` that name the FOSAE relations. Method: Shang et al. 2017, with the
 evaluator of NExTplusplus/VidVRD-helper at commit b556513.
+Each run scores three clip sets (`CLIPSETS`): test, testval and val. Use the
+val rows for a grid search and for the choice of a parameter, and the test
+rows for the final table.
 
     .venv-local/bin/python metrics/triplet_eval.py --dataset se \\
         --out workbench/eval/triplet/<date>
@@ -30,6 +33,7 @@ ROOT = os.path.dirname(os.path.dirname(
 sys.path.insert(0, ROOT)
 
 from metrics.predicate_probe import ridge_probe_multi   # noqa: E402
+from metrics.sources import CLIP_SPLITS                  # noqa: E402
 from planner.relation_oracle import slot_of_tid          # noqa: E402
 
 EVAL_SRC = os.path.join(ROOT, "data", "deps", "eval-src")
@@ -64,12 +68,17 @@ OFFICIAL_TRUTH = {"vidvrd": "data/video/vidvrd/official/annotations"}
 LADDER = ("se", "kit", "havid", "vidvrd")   # the four rungs, in order
 LABELS = {"se": "SE", "kit": "KIT", "havid": "HAV", "vidvrd": "VRD"}
 # The ways to name the FOSAE relations. m1 is the many-to-one map (Johnson
-# 2007): m1_cv fits it on the train clips, m1_fit on the test clips.
+# 2007): m1_cv fits it on the train clips, m1_fit on the test clips (on the
+# val clips for the clip set val).
 # fosae_names keeps the names pred_<p>. These strings are JSON keys.
 ROUTES = ("ridge", "m1_cv", "m1_fit", "one_to_one", "jaccard_1to1",
           "fosae_names")
 PREDICTORS = ("perfect", "frequency") + ROUTES
-CLIPSETS = ("test", "testval")   # test clips, and test plus validation clips
+# The clip sets of the rows: the test clips, the test plus validation clips,
+# and the validation clips only. A grid search and the choice of a parameter
+# use val. The final table uses test. Every fit stays on the train clips,
+# except m1_fit (see `readout_scores`).
+CLIPSETS = ("test", "testval", "val")
 TOP_K = 10           # predicates of each pair in the frequency predictor
 TOP_RETURNS = 200    # the official cut: predictions kept for each clip
 RIDGE_ALPHA = 1.0
@@ -311,6 +320,28 @@ def frequency_predictions(doc, prior, top_k=10, max_per_video=200):
 
 
 # split, export and slots
+
+def clipset_members(split, clipset):
+    """The clips of one clip set of `CLIPSETS`, from the `read_split` dict:
+    the test clips, then the validation clips, as the set names them."""
+    return [c for name in CLIP_SPLITS[clipset] for c in split[name]]
+
+
+VAL_SKIPPED = "no val clip holds a true instance"
+
+
+def active_clipsets(split, has_truth=None):
+    """The clip sets of `CLIPSETS` that a split can score. A split with no
+    validation clip has no val set. With `has_truth`, a function from a clip
+    to True when the clip holds a true instance, val also drops when no val
+    clip holds one. test and testval stay as they were."""
+    def scorable(clipset):
+        if clipset != "val":
+            return True
+        return bool(split["val"]) and (
+            has_truth is None or any(has_truth(c) for c in split["val"]))
+    return [c for c in CLIPSETS if scorable(c)]
+
 
 def read_split(path):
     """`{"train", "val", "test"}` clip lists of one training run. The train
@@ -604,12 +635,15 @@ def held_rows(docs, export, clips, vocabulary):
                 for clip in clips)
 
 
-def readout_scores(route, train, held, n_test, alpha=RIDGE_ALPHA):
+def readout_scores(route, train, held, n_test, alpha=RIDGE_ALPHA,
+                   fit="test"):
     """`(scores, thresholds, names, agreement)` of one readout on the held
     rows.
 
     `train` and `held` are `(counts, labels)`. `m1_fit` fits on the first
-    `n_test` held rows, the test clips. `names` is None for `ridge`.
+    `n_test` held rows, the test clips. With `fit` "val" it fits on the held
+    rows after them, the validation clips, for the clip set val. The other
+    routes fit on the train rows only. `names` is None for `ridge`.
     """
     n_names = train[1].shape[1]
     if route == "ridge":
@@ -618,7 +652,10 @@ def readout_scores(route, train, held, n_test, alpha=RIDGE_ALPHA):
     if route == "m1_cv":
         names, agreement = one_to_one(train[0], train[1])
     elif route == "m1_fit":
-        names, agreement = one_to_one(held[0][:n_test], held[1][:n_test])
+        if fit == "val":
+            names, agreement = one_to_one(held[0][n_test:], held[1][n_test:])
+        else:
+            names, agreement = one_to_one(held[0][:n_test], held[1][:n_test])
     elif route == "one_to_one":
         names, agreement = one_to_one_assignment(train[0], train[1])
     elif route == "jaccard_1to1":
@@ -666,10 +703,11 @@ def frames_to_instances(doc, keys, scores, thresholds, vocabulary,
 
 
 def probe_predictions(docs, export, split, vocabulary, route,
-                      alpha=RIDGE_ALPHA, train=None, rows=None):
+                      alpha=RIDGE_ALPHA, train=None, rows=None, fit="test"):
     """`(predictions by clip, diagnostics)` of one route on the test and
     validation clips. `train` is `probe_matrices` of the train clips and
-    `rows` is `held_rows` of the held clips. Both are built when absent."""
+    `rows` is `held_rows` of the held clips. Both are built when absent.
+    `fit` "val" is for `m1_fit` only (see `readout_scores`)."""
     P = export["P"]
     held = split["test"] + split["val"]
     if train is None:
@@ -694,7 +732,7 @@ def probe_predictions(docs, export, split, vocabulary, route,
     else:
         n_test = sum(len(rows[c][0]) for c in split["test"])
         scores, thresholds, names, agreement = readout_scores(
-            route, (X_train, Y_train), (X_eval, Y_eval), n_test, alpha)
+            route, (X_train, Y_train), (X_eval, Y_eval), n_test, alpha, fit)
         if names is None:
             diagnostics["alpha"] = alpha
             diagnostics["thresholds"] = dict(
@@ -780,14 +818,15 @@ def fact_predictions(docs, export, clips, max_per_video=TOP_RETURNS):
 
 
 def fact_block(docs, truth, split, evaluate, export):
-    """`{"test", "testval"}` official score of the fact predictor on
+    """`{"test", "testval", "val"}` official score of the fact predictor on
     `export`, the layout of `read_fact_export`. `n_clips` counts only the
-    clips with a true instance, the convention of `run_dataset`'s rows."""
+    clips with a true instance, the convention of `run_dataset`'s rows. A
+    split with no validation clip has no `val` key."""
     held = split["test"] + split["val"]
     predictions = fact_predictions(docs, export, held)
     out = {}
-    for clipset in CLIPSETS:
-        members = split["test"] if clipset == "test" else held
+    for clipset in active_clipsets(split, lambda c: bool(truth[c])):
+        members = clipset_members(split, clipset)
         gt = dict((c, truth[c]) for c in members)
         scored = [c for c in members if gt[c]]
         pred = dict((c, predictions.get(c, [])) for c in members)
@@ -870,6 +909,11 @@ def run_dataset(spec, out_dir, official, crosscheck=None,
     truth = dict((clip, relation_instances(docs[clip])) for clip in held)
     dropped = sum(len(docs[c].get("relation_instances", [])) - len(truth[c])
                   for c in held)
+    # A new clip set must not stop a run that worked before: a val set with
+    # no true instance is left out, and the metrics file says so.
+    clipsets = active_clipsets(split, lambda c: bool(truth[c]))
+    val_skipped = (VAL_SKIPPED if split["val"] and "val" not in clipsets
+                   else None)
 
     prior = TripletPrior()
     for clip in split["train"]:
@@ -891,6 +935,14 @@ def run_dataset(spec, out_dir, official, crosscheck=None,
         predictions[route], probe[route] = probe_predictions(
             docs, export, split, vocabulary, route, train=train,
             rows=rows_held)
+    # The clip set val has its own m1_fit: its map is fitted on the val
+    # clips, so that no test clip enters a score of val.
+    val_fit = probe_val = None
+    if "val" in clipsets:
+        val_fit, diag = probe_predictions(
+            docs, export, split, vocabulary, "m1_fit", train=train,
+            rows=rows_held, fit="val")
+        probe_val = {"m1_fit": diag}
 
     from metrics import naming
     X_tr, Y_tr, c_tr = train
@@ -935,11 +987,18 @@ def run_dataset(spec, out_dir, official, crosscheck=None,
             "%s predictor on true box tracks, export %s"
             % (predictor, _rel(spec["export"])))
 
+    val_fit_files = None
+    if val_fit is not None:
+        val_fit_files = write_predictions(
+            os.path.join(out_dir, "predictions_%s_m1_fit_val.json" % name),
+            val_fit, "m1_fit fitted on the val clips, export %s"
+            % _rel(spec["export"]))
+
     evaluate = official[0]
     rows = []
     self_check = {}
-    for clipset in CLIPSETS:
-        members = split["test"] if clipset == "test" else held
+    for clipset in clipsets:
+        members = clipset_members(split, clipset)
         gt = dict((c, truth[c]) for c in members)
         scored = [c for c in members if gt[c]]
         if not scored:
@@ -956,7 +1015,10 @@ def run_dataset(spec, out_dir, official, crosscheck=None,
             "pass": uncut["mAP"] == 1.0,
         }
         for predictor in PREDICTORS:
-            pred = dict((c, files[predictor].get(c, [])) for c in members)
+            made = files[predictor]
+            if clipset == "val" and predictor == "m1_fit":
+                made = val_fit_files
+            pred = dict((c, made.get(c, [])) for c in members)
             row = {"clips": clipset, "predictor": predictor,
                    "n_clips": len(scored),
                    "n_instances": sum(len(gt[c]) for c in members),
@@ -1007,6 +1069,10 @@ def run_dataset(spec, out_dir, official, crosscheck=None,
         "choice_b": choice,
         "rows": rows,
     }
+    if probe_val is not None:
+        metrics["probe_val"] = probe_val
+    if val_skipped:
+        metrics["val_skipped"] = val_skipped
     if fact_export_path:
         from planner import oracle_source
         metrics["fact"] = fact_block(docs, truth, split, evaluate,
@@ -1067,6 +1133,8 @@ def markdown_tables(out_dir):
            "|---|---|---|---|---|---|"]
     for name, m in metrics.items():
         for clipset in CLIPSETS:
+            if clipset not in m["self_check"]:
+                continue    # an older metrics file has no val
             check = m["self_check"][clipset]
             out.append("| %s | %s | %.4f | %.4f | %.4f | %d |" % (
                 LABELS[name], clipset, check["perfect_uncut_mAP"],

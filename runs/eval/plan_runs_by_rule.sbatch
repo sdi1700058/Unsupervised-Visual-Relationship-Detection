@@ -16,8 +16,20 @@
 # Inputs: DS, OUT and RULES. Optional: PLANS (default plans_10m), SETUP
 # (default weakest_train), PLANNER (default blind), TIME_LIMIT (default 10m),
 # MEMORY_LIMIT (default 8G), SOURCES_LIST, PER_RULE, TASKS (a task file of planner/tasks.py,
-# the same tasks for every source). Run evaluate.sbatch first for runs.txt and
-# the oracle source.
+# the same tasks for every source), CLIPS (test, testval or val, default test).
+# CLIPS=val plans the validation clips only, and the plan files end in _val.
+# Use it for a grid search and for the choice of a parameter. Two rules
+# protect the choice of a parameter:
+# - CLIPS=val needs a train setup. SETUP must be weakest_train or ama1_train,
+#   because weakest_all and ama1_all learn their operators from every
+#   transition, the test transitions too. The job stops with exit code 2
+#   otherwise.
+# - CLIPS other than test needs PLANS, a folder of its own, for example
+#   PLANS=plans_val_10m. A test run and a val run in one folder share the work
+#   files of the planner, and parallel jobs delete the files of each other.
+#   The job stops with exit code 2 when PLANS is not set.
+# A TASKS file made with --clips val needs CLIPS=val. Run evaluate.sbatch
+# first for runs.txt and the oracle source.
 #SBATCH --job-name=plan-rule
 #SBATCH --partition=normal
 #SBATCH --cpus-per-task=1
@@ -39,10 +51,24 @@ source="${SOURCES[$((i / ${#RULE_LIST[@]}))]}"
 rule="${RULE_LIST[$((i % ${#RULE_LIST[@]}))]}"
 setup="${SETUP:-weakest_train}"
 planner="${PLANNER:-blind}"
+clips="${CLIPS:-test}"
+case "${clips}" in
+    test|testval|val) ;;
+    *) echo "FATAL: CLIPS is ${clips}, use test, testval or val" >&2; exit 2 ;;
+esac
+if [[ "${clips}" != test && -z "${PLANS:-}" ]]; then
+    echo "FATAL: CLIPS is ${clips}, so set PLANS to a folder of its own, e.g. plans_val_10m (a test run and a ${clips} run must not share work files)" >&2
+    exit 2
+fi
+if [[ "${clips}" == val && "${setup}" != *_train ]]; then
+    echo "FATAL: CLIPS is val, so SETUP must be weakest_train or ama1_train, not ${setup} (the setups of the scope all learn from the test clips)" >&2
+    exit 2
+fi
 
 mapfile -t RUNS < "${OUT}/runs.txt"
 args=(--dataset "${DS}" --setups "${setup}" --planners "${planner}" --rules "${rule}"
       --time-limit "${TIME_LIMIT:-10m}" --memory-limit "${MEMORY_LIMIT:-8G}"
+      --clips "${clips}"
       --out "${OUT}/${PLANS:-plans_10m}/${source}/${setup}_${planner}_${rule}")
 [[ -n "${PER_RULE:-}" ]] && args+=(--per-rule "${PER_RULE}")
 [[ -n "${TASKS:-}" ]] && args+=(--tasks "${TASKS}")

@@ -27,6 +27,10 @@ SOURCES = ("learned", "random", "R1", "R2")
 # for each clip (the predicate and the value of each fact stay).
 GT_SOURCES = ("gt_values", "gt_objects")
 SEEDS = (0, 1, 2, 3, 4)
+# The clip sets of the scorers, and the splits that each one holds. The
+# clip set val holds the validation clips only. A grid search and the choice
+# of a parameter use val. The final table uses test.
+CLIP_SPLITS = {"test": ("test",), "testval": ("test", "val"), "val": ("val",)}
 # R2 moves these arrays together with their row.
 MOVE_WITH_ROW = ("latents", "decoded_boxes", "bindings", "binding_confidence")
 

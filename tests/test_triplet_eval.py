@@ -857,7 +857,7 @@ class TestRunDataset(unittest.TestCase):
         self.assertEqual(m["truth_dropped"], 0)
         self.assertEqual(m["vocabulary"], ["on"])
         self.assertIn(m["tqdm"], ("stub", "package"))
-        self.assertEqual(len(m["rows"]), 2 * len(te.PREDICTORS))
+        self.assertEqual(len(m["rows"]), 3 * len(te.PREDICTORS))
 
     def test_choice_b_records_six_zeros_and_the_date(self):
         got = self.metrics["choice_b"]
@@ -897,6 +897,195 @@ class TestChoiceB(unittest.TestCase):
                                                      "metrics_se.json")))
 
 
+def _val_rung(root, **kw):
+    """The toy rung, but the clips differ. The train clips hold on, hold and
+    on. The test clip holds on, and the val clip holds hold. The latents are
+    the same in every clip, so a name map fitted on the test clip says on,
+    and a name map fitted on the val clip says hold."""
+    spec = _toy_rung(root, **kw)
+    names = {"t1": "on", "t2": "hold", "t3": "on", "s1": "on", "v1": "hold"}
+    for clip in os.listdir(spec["truth"]):
+        clip = clip[:-len(".json")]
+        with open(os.path.join(spec["truth"], clip + ".json"), "w") as f:
+            json.dump(_doc(clip, relations=((0, 1, names[clip], 2, 6),)), f)
+    return spec
+
+
+class TestClipSetList(unittest.TestCase):
+
+    def test_val_joins_test_and_testval(self):
+        self.assertEqual(te.CLIPSETS, ("test", "testval", "val"))
+
+    def test_the_members_of_each_clip_set(self):
+        split = {"train": ["a"], "val": ["v"], "test": ["s"]}
+        self.assertEqual(te.clipset_members(split, "test"), ["s"])
+        self.assertEqual(te.clipset_members(split, "testval"), ["s", "v"])
+        self.assertEqual(te.clipset_members(split, "val"), ["v"])
+        with self.assertRaises(KeyError):
+            te.clipset_members(split, "train")
+
+    def test_a_split_with_no_val_clip_has_no_val_clip_set(self):
+        split = {"train": ["a"], "val": [], "test": ["s"]}
+        self.assertEqual(te.active_clipsets(split), ["test", "testval"])
+        split["val"] = ["v"]
+        self.assertEqual(te.active_clipsets(split),
+                         ["test", "testval", "val"])
+
+
+@NEED_BOTH
+class TestValRows(unittest.TestCase):
+    """The rows of the clip set val score the validation clips only."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.out = os.path.join(cls.tmp, "out")
+        cls.metrics = te.run_dataset(_val_rung(cls.tmp), cls.out,
+                                     te.pinned_evaluator(te.OFFICIAL),
+                                     te.pinned_evaluator(te.CROSSCHECK))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def row(self, clipset, predictor):
+        return te._row(self.metrics, clipset, predictor)
+
+    def test_every_predictor_has_a_val_row(self):
+        for predictor in te.PREDICTORS:
+            self.assertIsNotNone(self.row("val", predictor), predictor)
+        self.assertEqual(len(self.metrics["rows"]), 3 * len(te.PREDICTORS))
+
+    def test_the_val_row_holds_the_val_clip_only(self):
+        row = self.row("val", "perfect")
+        self.assertEqual((row["n_clips"], row["n_instances"]), (1, 1))
+        self.assertEqual(row["clip_ap"], {"v1": 1.0})
+        self.assertEqual(self.row("test", "perfect")["clip_ap"], {"s1": 1.0})
+
+    def test_the_self_check_of_val_passes(self):
+        check = self.metrics["self_check"]["val"]
+        self.assertTrue(check["pass"])
+        self.assertEqual(check["perfect_uncut_mAP"], 1.0)
+
+    def test_the_name_maps_of_val_are_fitted_on_the_train_clips(self):
+        # The train clips say on twice and hold once, so m1_cv names the
+        # predicate on. The val clip holds hold, so m1_cv misses it.
+        self.assertEqual(self.metrics["probe"]["m1_cv"]["map"]["0"], "on")
+        self.assertEqual(self.row("val", "m1_cv")["official"]["mAP"], 0.0)
+        self.assertEqual(self.row("test", "m1_cv")["official"]["mAP"], 1.0)
+
+    def test_m1_fit_of_val_is_fitted_on_the_val_clip_not_the_test_clip(self):
+        self.assertEqual(self.row("val", "m1_fit")["official"]["mAP"], 1.0)
+        self.assertEqual(self.row("test", "m1_fit")["official"]["mAP"], 1.0)
+
+    def test_the_old_m1_fit_of_testval_keeps_its_value(self):
+        # The map is fitted on the test clip and applied to both clips.
+        row = self.row("testval", "m1_fit")
+        self.assertEqual(row["clip_ap"], {"s1": 1.0, "v1": 0.0})
+        self.assertEqual(row["official"]["mAP"], 0.5)
+
+    def test_the_prediction_file_of_m1_fit_keeps_the_old_map(self):
+        with open(os.path.join(self.out, "predictions_se_m1_fit.json")) as f:
+            results = json.load(f)["results"]
+        self.assertEqual(results["v1"][0]["triplet"], ["hand", "on", "cup"])
+
+    def test_the_cross_check_agrees_on_the_val_rows(self):
+        for predictor in te.PREDICTORS:
+            row = self.row("val", predictor)
+            self.assertEqual(row["crosscheck"], row["official"], predictor)
+
+    def test_the_tables_hold_the_val_rows(self):
+        text = te.markdown_tables(self.out)
+        self.assertIn("| SE | val | 1.0000 | 1.0000 | 1.0000 | 0 |", text)
+        self.assertIn("| SE | val | perfect | 1.0000 |", text)
+        self.assertIn("| SE | val | frequency | +0.0000 |", text)
+
+
+@NEED_BOTH
+class TestValFactBlocks(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.evaluate = staticmethod(te.load_evaluator(te.OFFICIAL))
+
+    def test_the_fact_blocks_get_the_clip_set_val(self):
+        spec = _val_rung(self.tmp)
+        path = _fact_export(self.tmp, ["s1", "v1"])
+        metrics = te.run_dataset(spec, os.path.join(self.tmp, "out"),
+                                 te.pinned_evaluator(te.OFFICIAL),
+                                 fact_export_path=path)
+        # The fact export says on in both clips. The val clip holds hold.
+        fact = metrics["fact"]
+        self.assertEqual(fact["test"]["official"]["mAP"], 1.0)
+        self.assertEqual(fact["val"]["official"]["mAP"], 0.0)
+        self.assertEqual(fact["testval"]["official"]["mAP"], 0.5)
+        self.assertEqual(fact["val"]["n_clips"], 1)
+        self.assertEqual(fact["val"]["n_instances"], 1)
+        # The check row runs the unchanged oracle, so every set is perfect.
+        for clipset in ("test", "testval", "val"):
+            self.assertEqual(
+                metrics["fact_check"][clipset]["official"]["mAP"], 1.0)
+
+    def test_a_split_with_no_val_clip_gets_no_val_block(self):
+        doc = _doc("a")
+        split = {"train": [], "val": [], "test": ["a"]}
+        truth = {"a": te.relation_instances(doc)}
+        export = te.read_fact_export(_fact_export(self.tmp, ["a"]))
+        block = te.fact_block({"a": doc}, truth, split, self.evaluate, export)
+        self.assertEqual(sorted(block), ["test", "testval"])
+        self.assertEqual(block["test"], block["testval"])
+
+
+@NEED_BOTH
+class TestValClipsWithNoInstance(unittest.TestCase):
+    """A val clip with no true instance has no val rows, and the metrics
+    file says so. `ivt_eval` does the same (see its tests)."""
+
+    def test_val_is_skipped_in_the_rows_and_the_fact_blocks(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        spec = _toy_rung(tmp)
+        with open(os.path.join(spec["truth"], "v1.json"), "w") as f:
+            json.dump(_doc("v1", relations=()), f)
+        path = _fact_export(tmp, ["s1", "v1"])
+        m = te.run_dataset(spec, os.path.join(tmp, "out"),
+                           te.pinned_evaluator(te.OFFICIAL),
+                           fact_export_path=path)
+        self.assertEqual(sorted(set(r["clips"] for r in m["rows"])),
+                         ["test", "testval"])
+        self.assertEqual(sorted(m["self_check"]), ["test", "testval"])
+        self.assertEqual(m["val_skipped"], "no val clip holds a true instance")
+        for key in ("fact", "fact_check"):
+            self.assertEqual(sorted(m[key]), ["test", "testval"])
+
+    def test_a_val_clip_with_an_instance_gives_no_val_skipped_key(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        m = te.run_dataset(_toy_rung(tmp), os.path.join(tmp, "out"),
+                           te.pinned_evaluator(te.OFFICIAL))
+        self.assertNotIn("val_skipped", m)
+
+
+@NEED_BOTH
+class TestRungWithNoValClip(unittest.TestCase):
+
+    def test_the_run_has_no_val_rows_and_the_old_rows(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        spec = _toy_rung(tmp, val=())
+        m = te.run_dataset(spec, os.path.join(tmp, "out"),
+                           te.pinned_evaluator(te.OFFICIAL))
+        self.assertEqual(sorted(set(r["clips"] for r in m["rows"])),
+                         ["test", "testval"])
+        self.assertEqual(sorted(m["self_check"]), ["test", "testval"])
+        self.assertEqual(len(m["rows"]), 2 * len(te.PREDICTORS))
+        self.assertEqual(te._row(m, "test", "perfect")["official"]["mAP"], 1.0)
+
+
 def _old_metrics():
     """An older metrics file: no m1 routes, no fosae_names row."""
     official = dict((k, 0.5) for k in ("mAP", "R@50", "R@100", "P@1",
@@ -904,7 +1093,8 @@ def _old_metrics():
     rows = [{"clips": c, "predictor": p, "n_clips": 1, "n_instances": 1,
              "official": dict(official), "crosscheck": dict(official),
              "clip_ap": {"s1": 0.5}}
-            for c in te.CLIPSETS for p in ("perfect", "frequency", "ridge")]
+            for c in ("test", "testval")
+            for p in ("perfect", "frequency", "ridge")]
     check = {"perfect_uncut_mAP": 1.0, "perfect_cut_expected": 1.0,
              "clips_over_200": 0, "pass": True}
     return {"self_check": {"test": dict(check), "testval": dict(check)},
@@ -924,6 +1114,7 @@ class TestOldMetricsFiles(unittest.TestCase):
     def test_the_tables_skip_a_predictor_with_no_row(self):
         text = te.markdown_tables(self.tmp)
         self.assertIn("| SE | test | ridge | 0.5000 |", text)
+        self.assertNotIn("| SE | val |", text)
         self.assertNotIn("m1_cv", text)
         self.assertNotIn("fosae_names", text)
 

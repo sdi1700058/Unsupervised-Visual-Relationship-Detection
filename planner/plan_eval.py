@@ -10,10 +10,17 @@ The plan traces go to an npz file, which `planner/plan_check.py` checks::
     .venv-local/bin/python planner/plan_eval.py --dataset se --export E.npz \\
         --run RUN_DIR --out DIR [--source learned|random|R1|R2|oracle] [--seed 0] \\
         [--oracle ORACLE.npz] [--setups ...] [--planners ...] \\
-        [--time-limit 10m] [--memory-limit 8G] [--per-rule 20] [--tasks FILE]
+        [--time-limit 10m] [--memory-limit 8G] [--per-rule 20] [--tasks FILE] \\
+        [--clips test|testval|val]
 
 With `--tasks`, the tasks come from a task file (`planner/tasks.py`), the
-same for every source.
+same for every source. With `--clips val`, the tasks come from the validation
+clips only, and the file stem ends in `_val`. Use val for a grid search and
+for the choice of a parameter. A task file made with `--clips val` needs
+`--clips val`, and a task file of another clip set cannot go with `--clips val`.
+The setups of the scope all learn from the test transitions too. So with
+`--clips val`, the default `--setups` is the two train setups, and a setup of
+the scope all stops the run.
 """
 
 import argparse
@@ -22,10 +29,28 @@ import os
 
 import numpy as np
 
-from metrics.sources import GT_SOURCES, clip_of, load_oracle_source, \
-    load_source, read_split, row_split
+from metrics.sources import CLIP_SPLITS, GT_SOURCES, clip_of, \
+    load_oracle_source, load_source, read_split, row_split
 from planner import operators, sas, tasks
 from planner.pddl.planner import replay
+
+
+def stop_on_test_leak(task_splits, setups):
+    """Stop when val tasks meet a setup that learns from the test clips.
+
+    A setup of the scope all (`weakest_all`, `ama1_all`) mines its operators
+    from every transition, the test transitions too. A grid search and the
+    choice of a parameter use the validation clips, so they need the setups
+    that learn from the train clips only.
+    """
+    if tuple(task_splits) != ("val",):
+        return
+    leaky = [x for x in setups if x.split("_")[-1] != "train"]
+    if leaky:
+        raise SystemExit(
+            "the clip set val needs setups that learn from the train clips "
+            "only, but %s learn from all clips, the test clips too. Use "
+            "weakest_train or ama1_train." % ", ".join(leaky))
 
 
 def plan_task(z, task, ops, planner, out_dir, time_limit, memory_limit,
@@ -78,15 +103,14 @@ def run(dataset, latents, frame_ids, split, docs, labels, labels_aa, setups,
     z = np.asarray(latents).astype(np.int8)
     if task_file:
         by_rule = tasks.read_task_file(task_file, frame_ids, dataset)
-        with open(task_file) as f:
-            task_splits = {"test": ("test",), "testval": ("test", "val")}[
-                json.load(f).get("clips", "test")]
+        task_splits = CLIP_SPLITS[tasks.task_file_clips(task_file)]
     else:
         test_clips = sorted(set(clip_of(f) for f, s in zip(frame_ids, split)
                                 if s in task_splits))
         by_rule = tasks.all_tasks(dataset, frame_ids, z, labels, labels_aa,
                                   docs, test_clips, seed=seed,
                                   per_rule=per_rule, ks=ks)
+    stop_on_test_leak(task_splits, setups)
     if rules:
         unknown = sorted(set(rules) - set(by_rule))
         if unknown:
@@ -191,16 +215,30 @@ def main(argv=None):
     ap.add_argument("--oracle", help="the oracle export, for --source oracle, "
                     "gt_values or gt_objects")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--setups", nargs="+", default=list(operators.SETUPS))
+    ap.add_argument("--setups", nargs="+",
+                    help="the operator setups. The default is the four "
+                    "setups, and for --clips val the two train setups")
     ap.add_argument("--planners", nargs="+", default=list(sas.PLANNERS))
     ap.add_argument("--time-limit", default="10m")
     ap.add_argument("--memory-limit", default="8G")
     ap.add_argument("--per-rule", type=int, default=tasks.PER_RULE)
     ap.add_argument("--rules", nargs="+", help="only these rules of the tasks")
-    ap.add_argument("--clips", default="test", choices=("test", "testval"),
-                    help="the clips of the tasks: test, or test and val")
+    ap.add_argument("--clips", default="test", choices=sorted(CLIP_SPLITS),
+                    help="the clips of the tasks: test, test and val, or val "
+                    "only (for a grid search and a choice)")
     ap.add_argument("--tasks", help="a task file, the same for every source")
     a = ap.parse_args(argv)
+    if a.setups is None:
+        a.setups = [x for x in operators.SETUPS
+                    if a.clips != "val" or x.endswith("_train")]
+    stop_on_test_leak(CLIP_SPLITS[a.clips], a.setups)
+    if a.tasks:
+        made = tasks.task_file_clips(a.tasks)
+        # An old pair (a test file with testval, or the reverse) keeps its
+        # behavior. Only the clip set val must match its task file.
+        if "val" in (made, a.clips) and made != a.clips:
+            raise SystemExit("the task file %s holds the clip set %s, but "
+                             "--clips is %s" % (a.tasks, made, a.clips))
     if a.source == "oracle":
         src = dict(np.load(a.oracle))
         src["frame_ids"] = [str(f) for f in src["frame_ids"]]
@@ -222,7 +260,7 @@ def main(argv=None):
     result = run(a.dataset, src["latents"], frame_ids, split, docs, labels,
                  labels_aa, a.setups, a.planners, a.out, a.time_limit,
                  a.memory_limit, per_rule=a.per_rule, seed=a.seed,
-                 task_splits=("test",) if a.clips == "test" else ("test", "val"),
+                 task_splits=CLIP_SPLITS[a.clips],
                  rules=a.rules, task_file=a.tasks, source=a.source)
     stem = os.path.join(a.out, "plans_%s_%s%s_%s" % (
         a.dataset, a.source, "" if a.source in ("learned", "oracle")
