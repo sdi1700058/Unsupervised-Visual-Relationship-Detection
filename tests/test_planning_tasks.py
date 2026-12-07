@@ -126,9 +126,9 @@ def write_split_fixture(root, clips=None):
     with open(os.path.join(run, "loaded_videos.json"), "w") as f:
         json.dump({"video_ids": clips, "split_info": info}, f)
     export = os.path.join(root, "export.npz")
-    np.savez(export, frame_ids=np.array(frame_ids))
     latents = np.zeros((len(frame_ids), 3), dtype=np.int8)
     latents[:, 0] = (np.arange(len(frame_ids)) // 3) % 2
+    np.savez(export, frame_ids=np.array(frame_ids), latents=latents)
     oracle = os.path.join(root, "oracle.npz")
     np.savez(oracle, frame_ids=np.array(frame_ids), latents=latents)
     truth = os.path.join(root, "truth")

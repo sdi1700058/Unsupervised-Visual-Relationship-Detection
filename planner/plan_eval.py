@@ -10,10 +10,14 @@ The plan traces go to an npz file, which `planner/plan_check.py` checks::
     .venv-local/bin/python planner/plan_eval.py --dataset se --export E.npz \\
         --run RUN_DIR --out DIR [--source learned|random|R1|R2|oracle] [--seed 0] \\
         [--oracle ORACLE.npz] [--setups ...] [--planners ...] \\
-        [--time-limit 10m] [--memory-limit 8G] [--per-rule 20] [--tasks FILE]
+        [--time-limit 10m] [--memory-limit 8G] [--per-rule 20] [--tasks FILE] \\
+        [--clips test|testval|val]
 
 With `--tasks`, the tasks come from a task file (`planner/tasks.py`), the
-same for every source.
+same for every source. With `--clips val`, the tasks come from the validation
+clips only, and the file stem ends in `_val`. Use val for a grid search and
+for the choice of a parameter. A task file made with `--clips val` needs
+`--clips val`, and a task file of another clip set cannot go with `--clips val`.
 """
 
 import argparse
@@ -22,8 +26,8 @@ import os
 
 import numpy as np
 
-from metrics.sources import GT_SOURCES, clip_of, load_oracle_source, \
-    load_source, read_split, row_split
+from metrics.sources import CLIP_SPLITS, GT_SOURCES, clip_of, \
+    load_oracle_source, load_source, read_split, row_split
 from planner import operators, sas, tasks
 from planner.pddl.planner import replay
 
@@ -78,9 +82,7 @@ def run(dataset, latents, frame_ids, split, docs, labels, labels_aa, setups,
     z = np.asarray(latents).astype(np.int8)
     if task_file:
         by_rule = tasks.read_task_file(task_file, frame_ids, dataset)
-        with open(task_file) as f:
-            task_splits = {"test": ("test",), "testval": ("test", "val")}[
-                json.load(f).get("clips", "test")]
+        task_splits = CLIP_SPLITS[tasks.task_file_clips(task_file)]
     else:
         test_clips = sorted(set(clip_of(f) for f, s in zip(frame_ids, split)
                                 if s in task_splits))
@@ -197,10 +199,18 @@ def main(argv=None):
     ap.add_argument("--memory-limit", default="8G")
     ap.add_argument("--per-rule", type=int, default=tasks.PER_RULE)
     ap.add_argument("--rules", nargs="+", help="only these rules of the tasks")
-    ap.add_argument("--clips", default="test", choices=("test", "testval"),
-                    help="the clips of the tasks: test, or test and val")
+    ap.add_argument("--clips", default="test", choices=sorted(CLIP_SPLITS),
+                    help="the clips of the tasks: test, test and val, or val "
+                    "only (for a grid search and a choice)")
     ap.add_argument("--tasks", help="a task file, the same for every source")
     a = ap.parse_args(argv)
+    if a.tasks:
+        made = tasks.task_file_clips(a.tasks)
+        # An old pair (a test file with testval, or the reverse) keeps its
+        # behavior. Only the clip set val must match its task file.
+        if "val" in (made, a.clips) and made != a.clips:
+            raise SystemExit("the task file %s holds the clip set %s, but "
+                             "--clips is %s" % (a.tasks, made, a.clips))
     if a.source == "oracle":
         src = dict(np.load(a.oracle))
         src["frame_ids"] = [str(f) for f in src["frame_ids"]]
@@ -222,7 +232,7 @@ def main(argv=None):
     result = run(a.dataset, src["latents"], frame_ids, split, docs, labels,
                  labels_aa, a.setups, a.planners, a.out, a.time_limit,
                  a.memory_limit, per_rule=a.per_rule, seed=a.seed,
-                 task_splits=("test",) if a.clips == "test" else ("test", "val"),
+                 task_splits=CLIP_SPLITS[a.clips],
                  rules=a.rules, task_file=a.tasks, source=a.source)
     stem = os.path.join(a.out, "plans_%s_%s%s_%s" % (
         a.dataset, a.source, "" if a.source in ("learned", "oracle")

@@ -219,6 +219,13 @@ def read_task_file(path, frame_ids, dataset=None):
     return out
 
 
+def task_file_clips(path):
+    """The clip set of a task file: test, testval or val. A file with no
+    `clips` key holds test tasks."""
+    with open(path) as f:
+        return json.load(f).get("clips", "test")
+
+
 def main(argv=None):
     import argparse
     import os
