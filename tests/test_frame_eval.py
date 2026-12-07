@@ -82,10 +82,11 @@ class TestRungAndFrames(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         self.spec = _toy_rung(self.tmp)
 
-    def test_members_of_the_two_clip_sets(self):
+    def test_members_of_the_clip_sets(self):
         split = {"train": ["a"], "val": ["v"], "test": ["s"]}
         self.assertEqual(fe.members(split, "test"), ["s"])
         self.assertEqual(fe.members(split, "testval"), ["s", "v"])
+        self.assertEqual(fe.members(split, "val"), ["v"])
         with self.assertRaises(ValueError):
             fe.members(split, "train")
 

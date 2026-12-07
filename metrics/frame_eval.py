@@ -21,6 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from metrics import triplet_eval as te          # noqa: E402
+from metrics.sources import CLIP_SPLITS         # noqa: E402
 
 CLIPSETS = te.CLIPSETS
 
@@ -44,12 +45,11 @@ def load_rung(spec):
 
 
 def members(split, clipset):
-    """The clips of `test` (the headline row) or `testval` (the second row)."""
-    if clipset == "test":
-        return list(split["test"])
-    if clipset == "testval":
-        return list(split["test"]) + list(split["val"])
-    raise ValueError("unknown clip set %r" % (clipset,))
+    """The clips of `test` (the headline row), `testval` (the second row)
+    or `val` (the validation clips only, for a grid search and a choice)."""
+    if clipset not in CLIP_SPLITS:
+        raise ValueError("unknown clip set %r" % (clipset,))
+    return te.clipset_members(split, clipset)
 
 
 def clip_frames(doc, clip):

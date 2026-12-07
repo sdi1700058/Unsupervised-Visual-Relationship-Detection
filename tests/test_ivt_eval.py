@@ -271,14 +271,14 @@ class TestDecomposeOnce(unittest.TestCase):
 
 # predictors
 
-def _ivt_rung(root):
+def _ivt_rung(root, **kw):
     """The toy rung of `test_triplet_eval.py` with two classes.
 
     Each clip holds (hand, on, cup) on frames [2, 6) and (cup, in, hand) on
     frames [6, 9). The export is the toy export: unit 0 binds slots (0, 1)
-    with predicate 0 on at frames 2 to 5.
+    with predicate 0 on at frames 2 to 5. `kw` goes to `_toy_rung`.
     """
-    spec = _toy_rung(root)
+    spec = _toy_rung(root, **kw)
     for name in os.listdir(spec["truth"]):
         clip = name[:-len(".json")]
         with open(os.path.join(spec["truth"], name), "w") as f:
@@ -399,7 +399,7 @@ class TestRunDataset(unittest.TestCase):
 
     def test_the_package_and_the_own_copy_agree_on_each_row(self):
         self.assertTrue(self.metrics["agree"])
-        self.assertEqual(len(self.metrics["rows"]), 2 * len(ie.PREDICTORS))
+        self.assertEqual(len(self.metrics["rows"]), 3 * len(ie.PREDICTORS))
 
     def test_each_row_holds_a_pooled_value_that_agrees(self):
         for r in self.metrics["rows"]:
@@ -442,6 +442,95 @@ class TestRunDataset(unittest.TestCase):
         self.assertIn("%.4f |" % pooled_it, text)
 
 
+def _ivt_val_rung(root, **kw):
+    """`_ivt_rung`, but the val clip holds (hand, in, cup) on frames [2, 6)
+    where the other clips hold (hand, on, cup)."""
+    spec = _ivt_rung(root, **kw)
+    with open(os.path.join(spec["truth"], "v1.json"), "w") as f:
+        json.dump(_doc("v1", relations=((0, 1, "in", 2, 6),
+                                        (1, 0, "in", 6, 9))), f)
+    return spec
+
+
+@NEED_IVT
+class TestValRows(unittest.TestCase):
+    """The rows of the clip set val score the validation clips only."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.out = os.path.join(cls.tmp, "out")
+        cls.metrics = ie.run_dataset(_ivt_val_rung(cls.tmp), cls.out)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def row(self, clipset, predictor):
+        return [r for r in self.metrics["rows"] if r["clips"] == clipset
+                and r["predictor"] == predictor][0]
+
+    def mAP(self, clipset, predictor, component="ivt"):
+        return self.row(clipset, predictor)["package"][component]["mAP"]
+
+    def test_the_clip_sets_hold_the_clips_of_the_split(self):
+        for clipset, n_clips in (("test", 1), ("testval", 2), ("val", 1)):
+            row = self.row(clipset, "perfect")
+            self.assertEqual((row["n_clips"], row["n_frames"]),
+                             (n_clips, 10 * n_clips), clipset)
+
+    def test_every_predictor_has_a_val_row_and_the_rows_agree(self):
+        self.assertEqual(len(self.metrics["rows"]), 3 * len(ie.PREDICTORS))
+        for predictor in ie.PREDICTORS:
+            row = self.row("val", predictor)
+            self.assertTrue(row["agree"], predictor)
+            self.assertTrue(row["pooled"]["agree"], predictor)
+        self.assertTrue(self.metrics["agree"])
+        self.assertTrue(self.metrics["self_check"])
+
+    def test_perfect_gives_one_on_each_component_of_val(self):
+        for component in ie.COMPONENTS:
+            self.assertEqual(self.mAP("val", "perfect", component), 1.0)
+
+    def test_m1_cv_of_val_uses_the_map_of_the_train_clips(self):
+        # The train clips say on, so m1_cv misses the val clip, which says
+        # in. The test clip says on, so the same map finds it.
+        self.assertGreater(self.mAP("test", "m1_cv"),
+                           self.mAP("val", "m1_cv"))
+
+    def test_m1_fit_of_val_is_fitted_on_the_val_clip(self):
+        # The map of m1_fit on val says in, the name of the val clip. The
+        # map of m1_fit on testval is fitted on the test clip and says on.
+        self.assertGreater(self.mAP("val", "m1_fit"),
+                           self.mAP("val", "m1_cv"))
+        self.assertGreater(self.mAP("val", "m1_fit"),
+                           self.mAP("testval", "m1_fit"))
+
+    def test_the_table_holds_the_val_rows(self):
+        text = ie.markdown_table(self.out)
+        self.assertIn("| SE | val | perfect | 1.0000 | 1.0000 |", text)
+        self.assertIn("| SE | val | ridge |", text)
+
+    def test_the_val_rows_are_the_last_rows(self):
+        self.assertEqual([r["clips"] for r in self.metrics["rows"]],
+                         ["test"] * len(ie.PREDICTORS)
+                         + ["testval"] * len(ie.PREDICTORS)
+                         + ["val"] * len(ie.PREDICTORS))
+
+
+@NEED_IVT
+class TestNoValClip(unittest.TestCase):
+
+    def test_a_rung_with_no_val_clip_has_no_val_rows(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        m = ie.run_dataset(_ivt_rung(tmp, val=()), os.path.join(tmp, "out"))
+        self.assertEqual(sorted(set(r["clips"] for r in m["rows"])),
+                         ["test", "testval"])
+        self.assertEqual(len(m["rows"]), 2 * len(ie.PREDICTORS))
+        self.assertTrue(m["agree"])
+
+
 @NEED_IVT
 class TestRowsAreBuiltOnce(unittest.TestCase):
 
@@ -476,6 +565,18 @@ class TestReadoutRoutes(unittest.TestCase):
         _, scores = ie.readout_rows(self.rung, ["in", "on"], "m1_fit")["s1"]
         self.assertEqual(scores[:, 0].max(), 0.0)
         self.assertEqual(scores[:, 1].max(), 1.0)
+
+    def test_m1_fit_of_val_fits_on_the_val_clips_only(self):
+        # The same rung, with fit "val": the map says in, the name of the
+        # val clip, for the rows of both clips.
+        self.rung["docs"]["v1"] = _doc("v1", relations=((0, 1, "in", 2, 6),))
+        got = ie.readout_rows(self.rung, ["in", "on"], "m1_fit", fit="val")
+        _, scores = got["v1"]
+        self.assertEqual(scores[:, 0].max(), 1.0)
+        self.assertEqual(scores[:, 1].max(), 0.0)
+        # The default fit is still the test clips.
+        old = ie.readout_rows(self.rung, ["in", "on"], "m1_fit")["v1"][1]
+        self.assertEqual(old[:, 1].max(), 1.0)
 
 
 # the fact predictor (interface C2)
@@ -515,7 +616,7 @@ class TestFactPairAP(unittest.TestCase):
         metrics = ie.run_dataset(spec, out, fact_export=path)
         for key in ("fact", "fact_check"):
             self.assertIn(key, metrics)
-            for clipset in ("test", "testval"):
+            for clipset in ("test", "testval", "val"):
                 self.assertAlmostEqual(
                     metrics[key][clipset]["own"]["it"]["mAP"], 1.0,
                     places=12, msg=(key, clipset))
