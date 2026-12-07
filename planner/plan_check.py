@@ -15,6 +15,11 @@ optimal. Oracle plans cannot be decoded, so their valid value is None.
 
 `check` needs TensorFlow 1.15 (`venv`), so it runs in a job
 (`runs/eval/plan_check.sbatch`). `table` needs numpy only.
+
+A plan file of the clip set val (`plans_<ds>_<source>_val.json`) goes through
+`check` and `table` like the others. The bound comes from the train clips
+only. `merge` and `table` stop when a val file meets a file of another clip
+set, so that one table never mixes validation tasks and test tasks.
 """
 
 import argparse
@@ -311,16 +316,37 @@ def source_of(plans_path):
     return parts[2]
 
 
+def _stop_on_mixed_clip_sets(found):
+    """Stop when the plan files of the clip set val meet another clip set.
+
+    `found` is a list of `(name, task_splits)`, where `task_splits` is None
+    for a file with no such key. A table must not mix validation tasks with
+    test tasks. Files of the older clip sets keep their old behavior.
+    """
+    if any(s == ["val"] for _, s in found) and \
+            any(s != ["val"] for _, s in found):
+        raise SystemExit("the plan files hold more than one clip set, and "
+                         "one of them is val: %s" % ", ".join(
+                             "%s %s" % (n, s) for n, s in found))
+
+
 def merge(paths):
     """One result from the plan files of one source. The ceiling of a rule
-    depends on its tasks only, so the first file with that rule gives it."""
+    depends on its tasks only, so the first file with that rule gives it.
+    The result keeps `task_splits` of the files. A file of the clip set val
+    cannot join a file of another clip set."""
     out = {"records": []}
+    found = []
     for path in paths:
         with open(path) as f:
             doc = json.load(f)
+        found.append((os.path.basename(path), doc.get("task_splits")))
         out["records"] += doc["records"]
         for rule, c in doc.get("ceiling", {}).items():
             out.setdefault("ceiling", {}).setdefault(rule, c)
+    _stop_on_mixed_clip_sets(found)
+    if found and found[0][1] is not None:
+        out["task_splits"] = found[0][1]
     return out
 
 
@@ -365,6 +391,8 @@ def main(argv=None):
         for item in a.sources:
             name, paths = item.split("=", 1)
             results[name] = merge(paths.split(","))
+        _stop_on_mixed_clip_sets(
+            [(n, r.get("task_splits")) for n, r in sorted(results.items())])
         ceilings = dict((n, r["ceiling"]) for n, r in results.items()
                         if "ceiling" in r)
         _write(a.out_stem, {"rows": summary(results), "ceiling": ceilings},
