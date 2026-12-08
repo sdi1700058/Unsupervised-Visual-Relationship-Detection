@@ -267,5 +267,77 @@ class Chain(Base):
         self.assertEqual(len(exports), 8)
 
 
+FINAL = os.path.join(HERE, "final_eval.sh")
+
+
+class FinalEval(Base):
+
+    def setUp(self):
+        super().setUp()
+        self.main = os.path.join(self.cwd, "main")
+        self.runs = {}
+        for ds, name in (("se", "se"), ("kit3d", "kit")):
+            os.makedirs(os.path.join(self.main, name))
+            with open(os.path.join(self.main, name, "tasks_%s.json" % name), "w") as f:
+                json.dump({"tasks": {"S1_action": [1], "S3_action": [1],
+                                     "general_k2": [1], "general_k4": []}}, f)
+            runs = []
+            for k in range(3):
+                run = os.path.join(self.cwd, "out", ds, "run%d" % k)
+                os.makedirs(run)
+                if ds == "se":
+                    open(os.path.join(run, "planner_export.npz"), "w").close()
+                runs.append(run)
+            self.runs[ds] = runs
+            os.makedirs(self.ids, exist_ok=True)
+            with open(os.path.join(self.ids, "winner_%s.json" % ds), "w") as f:
+                json.dump({"winner": 4, "winner_runs": runs}, f)
+        self.extra = dict(DATASETS="kit3d se", OUT_MAIN=self.main,
+                          OUT=os.path.join(self.cwd, "tuned"))
+
+    def test_the_jobs_and_their_dependencies(self):
+        done = self.run_script([FINAL], **self.extra)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        calls = self.sbatches()
+        names = [[a for a in c if a.startswith("--job-name=")][0][11:] for c in calls]
+        self.assertEqual(names, ["tuned-export-kit", "tuned-eval-kit", "tuned-plan-kit",
+                                 "tuned-score-kit", "tuned-eval-se", "tuned-plan-se",
+                                 "tuned-score-se", "tuned-finish"])
+
+        def dep(i):
+            return [a for a in calls[i] if a.startswith("--dependency=")][0]
+        self.assertEqual(dep(1), "--dependency=afterok:9001")
+        self.assertEqual(dep(2), "--dependency=afterok:9002")
+        self.assertEqual(dep(3), "--dependency=afterok:9002")
+        self.assertNotIn("--dependency", " ".join(calls[4]))
+        self.assertEqual(dep(7), "--dependency=afterany:9003:9006")
+        plan_kit = [a for a in calls[2] if a.startswith("--export=")][0].split(",")
+        for word in ("DS=kit", "SOURCES_LIST=rep1 rep2 rep3", "PLANS=plans_10m_shared",
+                     "RULES=S3_action general_k2",
+                     "TASKS=%s/kit/tasks_kit.json" % self.main):
+            self.assertIn(word, plan_kit)
+        self.assertIn("--array=0-5", calls[2])
+        self.assertIn("SCORING=0", " ".join(calls[1]))
+        finish = [a for a in calls[7] if a.startswith("--export=")][0].split(",")
+        self.assertIn("CLIPS=test", finish)
+        self.assertIn("TABLES=0", finish)
+        with open(os.path.join(self.cwd, "tuned", "kit", "runs.txt")) as f:
+            self.assertEqual(f.read().split(), self.runs["kit3d"])
+
+    def test_a_second_call_stops_before_any_job(self):
+        self.assertEqual(self.run_script([FINAL], **self.extra).returncode, 0)
+        n = len(self.sbatches())
+        done = self.run_script([FINAL], **self.extra)
+        self.assertEqual(done.returncode, 2)
+        self.assertEqual(len(self.sbatches()), n)
+
+    def test_a_dry_run_submits_and_writes_nothing(self):
+        done = self.run_script([FINAL], DRY_RUN="1", **self.extra)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.sbatches(), [])
+        self.assertEqual(done.stderr.count("sbatch --parsable"), 8)
+        self.assertFalse(os.path.exists(os.path.join(self.cwd, "tuned", "kit")))
+
+
 if __name__ == "__main__":
     unittest.main()
