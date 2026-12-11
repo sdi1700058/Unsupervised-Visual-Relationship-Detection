@@ -99,10 +99,16 @@ print(" ".join(r for r in sys.argv[2:] if tasks.get(r)))' "${tasks}" ${RULES[$na
         out="${ROOT}/val-plans/${ds}/${cfg}"
         mkdir -p "${out}/${name}"
         echo "${run}" > "${out}/${name}/runs.txt"
-        id="$(sbatch --parsable --time=2:00:00 --array=0-$(( ${#r[@]} - 1 )) \
+        # One job for each configuration runs the rules one after the other.
+        # One rule alone often takes less than 10 minutes (the val-60s jobs
+        # of 2026-12-07: mean 4 to 13 minutes), which is too short for one
+        # job (Sherlock rule 10).
+        id="$(sbatch --parsable --time=4:00:00 --partition=normal --cpus-per-task=1 --mem=12G \
             --job-name="search-valplan-${ds}-${cfg}" \
+            --output=logs/%x-%j.out --error=logs/%x-%j.err \
             --export=ALL,DS=${name},OUT=${out},RULES="${rules}",SOURCES_LIST=rep1,CLIPS=val,PLANS=plans_val_60s_shared,TASKS=${tasks},TIME_LIMIT=60s,MEMORY_LIMIT=4G \
-            "${PLAN_SBATCH}" < /dev/null)" || { note "${cfg}: the plan job failed to submit"; rc=1; continue; }
+            --wrap="rc=0; for k in \$(seq 0 $(( ${#r[@]} - 1 ))); do SLURM_ARRAY_TASK_ID=\$k bash ${PLAN_SBATCH} || rc=1; done; exit \$rc" \
+            < /dev/null)" || { note "${cfg}: the plan job failed to submit"; rc=1; continue; }
         echo "${id%%;*} ${cfg}" >> "${IDS_DIR}/ids_valplan_${ds}.txt"
         note "${cfg}: validation plans, rules [${rules}], job ${id%%;*}"
     done < "${list}"

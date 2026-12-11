@@ -241,7 +241,10 @@ class Chain(Base):
                          "PLANS=plans_val_60s_shared", "TIME_LIMIT=60s",
                          "MEMORY_LIMIT=4G", "RULES=S1_action general_k2"):
                 self.assertIn(word, export.split(","))
-            self.assertIn("--array=0-1", args)
+            self.assertFalse([a for a in args if a.startswith("--array")])
+            wrap = [a for a in args if a.startswith("--wrap=")][0]
+            self.assertIn("$(seq 0 1)", wrap)
+            self.assertIn("SLURM_ARRAY_TASK_ID=$k bash runs/eval/plan_runs_by_rule.sbatch", wrap)
         runs = os.path.join(self.out, "val-plans", "se", "cfg7", "se", "runs.txt")
         with open(runs) as f:
             self.assertIn("rung1/se/official/cfg7/rep1/video/vidvrd/FirstOrderSAE_x",
