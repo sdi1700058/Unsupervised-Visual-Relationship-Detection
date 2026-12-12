@@ -1,0 +1,493 @@
+"""Make the main table and the plain figures from the pipeline folder.
+
+Run this script from the public root, at the end of the pipeline:
+
+    .venv-local/bin/python tools/analysis/final_results.py \\
+        --pipeline workbench/eval/pipeline/2026-11-01 --out workbench/final-results \\
+        [--search out/search-2026-12-07] [--tuned workbench/eval/pipeline/2026-12-07-tuned]
+
+The table uses the test clips and the default setting (blind A*, 10 min,
+8 GB, shared tasks, `plans_10m_shared`). The figure of the planning
+settings and the figure of the search use the validation clips only. The
+search figure reads `best_epoch.json` only, never `test_metrics.json`.
+"""
+
+import argparse
+import csv
+import fnmatch
+import glob
+import json
+import math
+import os
+import re
+import sys
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.patches import Patch  # noqa: E402
+
+DATASETS = [("se", "SE"), ("havid", "HA-ViD"), ("kit", "KIT"), ("vidvrd", "VidVRD")]
+SEARCH_NAME = {"se": "se", "havid": "havid", "kit": "kit3d", "vidvrd": "vidvrd"}
+REPS = ["rep1", "rep2", "rep3"]
+PLANS = "plans_10m_shared"
+MODELS = ["fosae", "fosae_tuned", "random", "gt_values", "gt_objects", "oracle"]
+LABEL = {"fosae": "FOSAE", "fosae_tuned": "FOSAE (tuned)", "random": "Random",
+         "gt_values": "GT values", "gt_objects": "GT objects", "oracle": "Oracle"}
+# (key, column title, higher is better, scale, decimals)
+METRICS = [("mAP", "mAP", True, 100.0, 2), ("R@50", "R@50", True, 100.0, 2),
+           ("R@100", "R@100", True, 100.0, 2), ("P@1", "P@1", True, 100.0, 2),
+           ("pair", "Pair AP", True, 100.0, 2), ("bcubed", "B-cubed F1", True, 100.0, 2),
+           ("found", "Found", True, 100.0, 2), ("valid", "Valid", True, 100.0, 2),
+           ("step", "Step error (px²)", False, 1.0, 0),
+           ("bit_safe", "Bit error (safe)", False, 100.0, 2),
+           ("bit_union", "Bit error (union)", False, 100.0, 2)]
+OFFICIAL = ("mAP", "R@50", "R@100", "P@1")
+DASH = "–"
+NOTE = ("Relations: mAP to B-cubed F1. Planning: Found, Valid, Step error. "
+        "Successor prediction: Bit error. All values in % except the step error.")
+GRAY = {"fosae": "#000000", "random": "#595959", "gt_values": "#999999",
+        "gt_objects": "#d9d9d9", "oracle": "#ffffff"}
+BAR_MODELS = ["fosae", "random", "gt_values", "gt_objects", "oracle"]
+
+
+def say(text):
+    print(text)
+    sys.stdout.flush()
+
+
+# ------------------------------------------------------------ numbers ----
+def sample_std(values):
+    """The sample standard deviation (ddof 1), or None for fewer than 2 values."""
+    values = list(values or [])
+    if len(values) < 2:
+        return None
+    m = sum(values) / len(values)
+    return math.sqrt(sum((x - m) ** 2 for x in values) / (len(values) - 1))
+
+
+def mean(values):
+    return sum(values) / len(values) if values else None
+
+
+def fmt_cell(values, scale, nd, bold=False):
+    """The mean, with "± std" for 2 values or more, or a dash for no value."""
+    if not values:
+        return DASH
+    text = "%.*f" % (nd, mean(values) * scale)
+    sd = sample_std(values)
+    if sd is not None:
+        text += " ± %.*f" % (nd, sd * scale)
+    return "**%s**" % text if bold else text
+
+
+def best_models(cells, higher, scale, nd):
+    """The keys of `cells` with the best displayed mean. Empty when fewer
+    than 2 displayed values differ."""
+    shown = dict((k, round(mean(v) * scale, nd)) for k, v in cells.items() if v)
+    if len(set(shown.values())) < 2:
+        return set()
+    best = max(shown.values()) if higher else min(shown.values())
+    return set(k for k, x in shown.items() if x == best)
+
+
+# ------------------------------------------------------------ readers ----
+def load_json(path):
+    """The JSON of `path`, or None when the file is absent or broken."""
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (IOError, OSError, ValueError):
+        return None
+
+
+def get(doc, *keys):
+    for k in keys:
+        if not isinstance(doc, dict):
+            return None
+        doc = doc.get(k)
+    return doc
+
+
+def test_row(doc, predictor):
+    for r in (doc or {}).get("rows", []):
+        if r.get("clips") == "test" and r.get("predictor") == predictor:
+            return r
+    return None
+
+
+def sources(root, pattern):
+    """The subfolders of `root` that match `pattern`, sorted."""
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return []
+    return sorted(n for n in names if fnmatch.fnmatch(n, pattern)
+                  and os.path.isdir(os.path.join(root, n)))
+
+
+def numbers(values):
+    return [float(v) for v in values if v is not None]
+
+
+def relation_numbers(pipeline, ds):
+    """`{model: {metric: values}}` of the relation metrics of one dataset."""
+    root = os.path.join(pipeline, ds, "triplet")
+
+    def docs(src):
+        return (load_json(os.path.join(root, src, "metrics_%s.json" % ds)),
+                load_json(os.path.join(root, src, "ivt_%s.json" % ds)))
+    groups = [("fosae", REPS), ("random", sources(root, "random*")),
+              ("gt_values", sources(root, "gt_values*")),
+              ("gt_objects", sources(root, "gt_objects*"))]
+    out = {}
+    for model, names in groups:
+        cells = dict((k, []) for k in OFFICIAL + ("pair", "bcubed"))
+        gt = model.startswith("gt_")
+        for src in names:
+            m, i = docs(src)
+            off = get(m, "fact", "test", "official") if gt else get(test_row(m, "m1_cv"),
+                                                                    "official")
+            for k in OFFICIAL:
+                cells[k].append(get(off, k))
+            if gt:
+                # the name_free block of a ground-truth source is a copy of rep1
+                cells["pair"].append(get(i, "fact", "test", "pooled", "own", "it", "mAP"))
+            else:
+                cells["pair"].append(get(test_row(i, "fosae_any"), "pooled", "package",
+                                         "it", "mAP"))
+                cells["bcubed"].append(get(m, "name_free", "bcubed", "f1"))
+        out[model] = dict((k, numbers(v)) for k, v in cells.items())
+    m1, i1 = docs("rep1")
+    oracle = dict((k, numbers([get(test_row(m1, "perfect"), "official", k)])) for k in OFFICIAL)
+    oracle["pair"] = numbers([get(test_row(i1, "perfect"), "pooled", "package", "it", "mAP")])
+    oracle["bcubed"] = [1.0] if m1 is not None else []  # 100 by definition
+    out["oracle"] = oracle
+    return out
+
+
+def plan_group(pipeline, ds, folder, source, clips="test", prefix="weakest_train_blind"):
+    """`(records, checked)` of one source over its rule subfolders. None when
+    there is no subfolder or a subfolder has no readable file."""
+    subs = sorted(glob.glob(os.path.join(pipeline, ds, folder, source, prefix + "*")))
+    if not subs:
+        return None
+    records, checked = [], True
+    for sub in subs:
+        doc, flag = None, False
+        for pattern, flag in (("*_%s_checked.json" % clips, True), ("*_%s.json" % clips, False)):
+            files = sorted(glob.glob(os.path.join(sub, pattern)))
+            if files:
+                doc = load_json(files[0])
+                break
+        if doc is None:
+            return None
+        records += doc.get("records", [])
+        checked = checked and flag
+    return records, checked
+
+
+def counts_as_found(r):
+    """A task whose start equals its goal stays in the total, never found."""
+    return bool(r.get("found")) and r.get("reason") != "start_is_goal"
+
+
+def found_share(records):
+    return sum(1 for r in records if counts_as_found(r)) / float(len(records)) \
+        if records else None
+
+
+def valid_share(records, checked):
+    if not records or not checked:
+        return None
+    return sum(1 for r in records if counts_as_found(r) and r.get("valid")) / float(len(records))
+
+
+def median_step(records):
+    """The median S5 box MSE of the checked plans, or None."""
+    xs = sorted(r["steps"]["mse"] for r in records
+                if r.get("steps") and r["steps"].get("mse") is not None)
+    if not xs:
+        return None
+    mid = len(xs) // 2
+    return xs[mid] if len(xs) % 2 else (xs[mid - 1] + xs[mid]) / 2.0
+
+
+def planning_numbers(pipeline, ds):
+    """`{model: {found, valid, step}}`, one value for each repeat or seed."""
+    root = os.path.join(pipeline, ds, PLANS)
+    groups = [("fosae", REPS), ("random", sources(root, "random*")),
+              ("gt_values", sources(root, "gt_values*")),
+              ("gt_objects", sources(root, "gt_objects*")), ("oracle", ["oracle"])]
+    out = {}
+    for model, names in groups:
+        found, valid, step = [], [], []
+        for src in names:
+            g = plan_group(pipeline, ds, PLANS, src)
+            if g is None:
+                continue
+            found.append(found_share(g[0]))
+            valid.append(valid_share(*g))
+            step.append(median_step(g[0]))
+        out[model] = {"found": numbers(found), "valid": numbers(valid), "step": numbers(step)}
+    return out
+
+
+SUCCESSOR_SOURCE = {"fosae": "learned", "random": "random", "gt_values": "gt_values",
+                    "gt_objects": "gt_objects", "oracle": "oracle"}
+
+
+def successor_numbers(pipeline, ds):
+    """`{model: {bit_safe, bit_union}}`: the micro bit error of the segment unit."""
+    doc = load_json(os.path.join(pipeline, ds, "successor", "successor_%s.json" % ds))
+    seen = {}
+    for r in (doc or {}).get("rows") or []:
+        if r.get("unit") == "segment" and r.get("rule") in ("safe", "union"):
+            seen.setdefault((r.get("source"), r["rule"]), []).append(
+                (r.get("repeat_or_seed"), get(r, "result", "model", "bit_error", "micro")))
+    out = {}
+    for model, src in SUCCESSOR_SOURCE.items():
+        out[model] = dict(("bit_" + rule, numbers(v for _s, v in sorted(
+            seen.get((src, rule), []), key=lambda p: p[0]))) for rule in ("safe", "union"))
+    return out
+
+
+def dataset_block(pipeline, ds, models):
+    parts = (relation_numbers(pipeline, ds), planning_numbers(pipeline, ds),
+             successor_numbers(pipeline, ds))
+    block = {}
+    for m in models:
+        cells = dict((k, []) for k, _t, _h, _s, _n in METRICS)
+        for part in parts:
+            cells.update(part.get(m) or {})
+        block[m] = cells
+    return block
+
+
+def collect(pipeline, tuned=None):
+    """`{ds: {model: {metric: values}}}`. The values are fractions, and pixels
+    squared for the step error."""
+    data = {}
+    for ds, _name in DATASETS:
+        data[ds] = dataset_block(pipeline, ds, [m for m in MODELS if m != "fosae_tuned"])
+        if tuned and os.path.isfile(os.path.join(tuned, ds, "runs.txt")):
+            data[ds]["fosae_tuned"] = dataset_block(tuned, ds, ["fosae"])["fosae"]
+    return data
+
+
+def val_found(pipeline, ds, folder):
+    """FOSAE plans found on the validation clips, one value for each repeat.
+    `folder` is the name of the test folder, `plans_10m_shared` and so on."""
+    val = "plans_val_" + folder[len("plans_"):]
+    prefix = {"plans_10m_shared_lmcut": "weakest_train_lmcut",
+              "plans_10m_shared_mands": "weakest_train_mands"}.get(folder, "weakest_train_blind")
+    groups = [plan_group(pipeline, ds, val, rep, "val", prefix) for rep in REPS]
+    return numbers(found_share(g[0]) for g in groups if g)
+
+
+def search_values(search):
+    """`{ds: {"values": {cfg: best_val_BCE of rung 1}, "winner": cfg or None}}`.
+    The winner has the lowest mean `best_val_BCE` of its rung-2 seeds."""
+    out = {}
+    tail = ("rep1", "video", "vidvrd", "*", "best_epoch.json")
+    for ds, _name in DATASETS:
+        rung = {}
+        for stage, pattern in (("rung1", r"cfg(\d+)$"), ("rung2", r"cfg(\d+)-seed\d+$")):
+            rung[stage] = {}
+            for path in glob.glob(os.path.join(search, stage, SEARCH_NAME[ds], "*", "cfg*",
+                                               *tail)):
+                hit = re.match(pattern, path.split(os.sep)[-6])
+                value = get(load_json(path), "best_val_BCE")
+                if hit and value is not None:
+                    rung[stage].setdefault(int(hit.group(1)), []).append(float(value))
+        if not rung["rung1"]:
+            continue
+        means = dict((i, mean(v)) for i, v in rung["rung2"].items())
+        out[ds] = {"values": dict((i, v[0]) for i, v in rung["rung1"].items()),
+                   "winner": min(means, key=lambda i: (means[i], i)) if means else None}
+    return out
+
+
+# ------------------------------------------------------------ writers ----
+def main_table_md(data):
+    titles = [t for _k, t, _h, _s, _n in METRICS]
+    lines = ["# Main results, test clips, default setting", "", NOTE, "",
+             "| Dataset | Model | %s |" % " | ".join(titles),
+             "|---|---|%s" % ("---:|" * len(titles))]
+    for ds, name in DATASETS:
+        block = data.get(ds) or {}
+        models = [m for m in MODELS if m in block]
+        bold = dict((k, best_models(dict((m, block[m][k]) for m in models if m != "oracle"),
+                                    h, s, n)) for k, _t, h, s, n in METRICS)
+        for i, m in enumerate(models):
+            cells = [fmt_cell(block[m][k], s, n, m in bold[k]) for k, _t, _h, s, n in METRICS]
+            lines.append("| %s | %s | %s |" % (name if i == 0 else "", LABEL[m],
+                                               " | ".join(cells)))
+    return "\n".join(lines) + "\n"
+
+
+def write_csv(data, path):
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["dataset", "model", "metric", "n", "mean", "std", "values"])
+        for ds, name in DATASETS:
+            for m in [m for m in MODELS if m in data.get(ds, {})]:
+                for k, title, _h, scale, _n in METRICS:
+                    v = [x * scale for x in data[ds][m][k]]
+                    sd = sample_std(v)
+                    w.writerow([name, LABEL[m], title, len(v), repr(mean(v)) if v else "",
+                                "" if sd is None else repr(sd), json.dumps(v)])
+
+
+def style():
+    plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 9,
+                         "axes.spines.top": False, "axes.spines.right": False,
+                         "axes.grid": False, "legend.frameon": False, "pdf.fonttype": 42})
+
+
+def bar_groups(ax, series, colors, scale=100.0):
+    """Grouped bars: one group for each dataset, one bar for each series.
+    `series[j][i]` is the list of values of series j on dataset i."""
+    width = 0.8 / len(series)
+    for j, values in enumerate(series):
+        for i, v in enumerate(values):
+            if not v:
+                continue
+            sd = sample_std(v)
+            ax.bar(i - 0.4 + width * (j + 0.5), mean(v) * scale, width, color=colors[j],
+                   edgecolor="black", linewidth=0.6,
+                   yerr=None if sd is None else sd * scale,
+                   error_kw={"elinewidth": 0.8, "capsize": 0, "ecolor": "black"})
+    ax.set_xticks(range(len(DATASETS)))
+    ax.set_xticklabels([n for _d, n in DATASETS])
+    ax.set_ylim(bottom=0)
+
+
+def tag(ax, text):
+    ax.text(-0.14, 1.03, text, transform=ax.transAxes, ha="left", va="bottom")
+
+
+def save(fig, out, name):
+    fig.savefig(os.path.join(out, name + ".png"), dpi=200, bbox_inches="tight")
+    fig.savefig(os.path.join(out, name + ".pdf"), bbox_inches="tight",
+                metadata={"CreationDate": None})
+    plt.close(fig)
+    return [name + ".png", name + ".pdf"]
+
+
+def fig_main(data, out):
+    fig, axes = plt.subplots(2, 2, figsize=(6.5, 4.6))
+    panels = [("mAP", "mAP (%)"), ("found", "Plans found (%)"),
+              ("valid", "Plans valid (%)"), ("bit_safe", "Bit error, safe (%)")]
+    for ax, (key, ylabel), letter in zip(axes.flat, panels, "abcd"):
+        bar_groups(ax, [[data[ds].get(m, {}).get(key) for ds, _n in DATASETS]
+                        for m in BAR_MODELS], [GRAY[m] for m in BAR_MODELS])
+        ax.set_ylabel(ylabel)
+        tag(ax, "(%s)" % letter)
+    fig.legend([Patch(facecolor=GRAY[m], edgecolor="black", linewidth=0.6)
+                for m in BAR_MODELS], [LABEL[m] for m in BAR_MODELS],
+               loc="upper center", ncol=len(BAR_MODELS), bbox_to_anchor=(0.5, 1.0))
+    fig.tight_layout(rect=(0, 0, 1, 0.94))
+    return save(fig, out, "fig_main")
+
+
+# (level, test folder name, gray). Black is the default setting.
+SENSITIVITY = [[("60 s, 4 GB", "plans_60s_shared", "#bfbfbf"),
+                ("10 min, 8 GB", "plans_10m_shared", "#000000")],
+               [("Per-source tasks", "plans_10m", "#bfbfbf"),
+                ("Shared tasks", "plans_10m_shared", "#000000")],
+               [("Blind A*", "plans_10m_shared", "#000000"),
+                ("LM-Cut", "plans_10m_shared_lmcut", "#808080"),
+                ("Merge-and-Shrink", "plans_10m_shared_mands", "#ffffff")]]
+
+
+def fig_sensitivity(pipeline, out):
+    data = [[[val_found(pipeline, ds, folder) for ds, _n in DATASETS]
+             for _l, folder, _g in panel] for panel in SENSITIVITY]
+    if not any(v for panel in data for level in panel for v in level):
+        say("skip: no validation plans under %s, so no sensitivity figure" % pipeline)
+        return []
+    fig, axes = plt.subplots(1, 3, figsize=(7.0, 2.9), sharey=True)
+    for ax, panel, series, letter in zip(axes, SENSITIVITY, data, "abc"):
+        bar_groups(ax, series, [g for _l, _f, g in panel])
+        ax.set_ylim(0, 100)
+        ax.legend([Patch(facecolor=g, edgecolor="black", linewidth=0.6) for _l, _f, g in panel],
+                  [l for l, _f, _g in panel], loc="lower left", bbox_to_anchor=(0.0, 1.02),
+                  ncol=1, borderaxespad=0, handlelength=1.2)
+        ax.text(0.02, 0.98, "(%s)" % letter, transform=ax.transAxes, ha="left", va="top")
+    axes[0].set_ylabel("Plans found, validation (%)")
+    fig.tight_layout()
+    return save(fig, out, "fig_planning_sensitivity_val")
+
+
+def fig_search(values, out):
+    """One panel for each dataset: the rung-1 `best_val_BCE` of each
+    configuration. False when there is no value."""
+    names = [(ds, n) for ds, n in DATASETS if ds in values]
+    if not names:
+        return False
+    fig, axes = plt.subplots(2, 2, figsize=(6.5, 9.0))
+    for ax, (ds, name), letter in zip(axes.flat, names, "abcd"):
+        vals, winner = values[ds]["values"], values[ds]["winner"]
+        order = sorted(vals, key=lambda i: (vals[i], i))
+        colors = ["#000000" if i == winner else "#595959" if i == 0 else "#d9d9d9"
+                  for i in order]
+        ax.barh(range(len(order)), [vals[i] for i in order], color=colors,
+                edgecolor="black", linewidth=0.6)
+        ax.set_yticks(range(len(order)))
+        ax.set_yticklabels(["cfg%d" % i for i in order])
+        ax.invert_yaxis()
+        ax.set_xlabel("Best validation BCE")
+        ax.text(0.0, 1.02, "(%s) %s" % (letter, name), transform=ax.transAxes, ha="left",
+                va="bottom")
+    for ax in list(axes.flat)[len(names):]:
+        ax.axis("off")
+    fig.legend([Patch(facecolor=c, edgecolor="black", linewidth=0.6)
+                for c in ("#000000", "#595959", "#d9d9d9")],
+               ["Winner", "cfg0 (anchor)", "Other"], loc="upper center", ncol=3,
+               bbox_to_anchor=(0.5, 1.0))
+    fig.tight_layout(rect=(0, 0, 1, 0.96))
+    save(fig, out, "fig_search_val")
+    return True
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--pipeline", required=True, help="the pipeline folder of the test run")
+    p.add_argument("--out", required=True, help="the output folder")
+    p.add_argument("--search", help="the folder of the search runs (rung 1 and rung 2)")
+    p.add_argument("--tuned", help="the pipeline folder of the tuned FOSAE runs")
+    args = p.parse_args(argv)
+    style()
+    os.makedirs(args.out, exist_ok=True)
+    tuned = args.tuned if args.tuned and os.path.isdir(args.tuned) else None
+    if args.tuned and tuned is None:
+        say("skip: no tuned folder %s, so no tuned row" % args.tuned)
+    data = collect(args.pipeline, tuned)
+    if tuned and not any("fosae_tuned" in b for b in data.values()):
+        say("skip: no <dataset>/runs.txt under %s, so no tuned row" % tuned)
+    with open(os.path.join(args.out, "main_table.md"), "w") as f:
+        f.write(main_table_md(data))
+    write_csv(data, os.path.join(args.out, "main_table.csv"))
+    files = ["main_table.md", "main_table.csv"] + fig_main(data, args.out)
+    files += fig_sensitivity(args.pipeline, args.out)
+    if args.search:
+        values = search_values(args.search) if os.path.isdir(args.search) else {}
+        if fig_search(values, args.out):
+            files += ["fig_search_val.png", "fig_search_val.pdf"]
+        else:
+            say("skip: no rung-1 best_epoch.json under %s, so no search figure" % args.search)
+    command = ".venv-local/bin/python tools/analysis/final_results.py --pipeline %s --out %s" % (
+        args.pipeline, args.out)
+    for flag in ("search", "tuned"):
+        if getattr(args, flag):
+            command += " --%s %s" % (flag, getattr(args, flag))
+    with open(os.path.join(args.out, "README.md"), "w") as f:
+        f.write("# Final results\n\n    %s\n\n%s\n" % (
+            command, "\n".join("- `%s`" % n for n in files)))
+    for name in files:
+        say("wrote %s" % os.path.join(args.out, name))
+
+
+if __name__ == "__main__":
+    main()
