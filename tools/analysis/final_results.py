@@ -271,7 +271,9 @@ def collect(pipeline, tuned=None):
     for ds, _name in DATASETS:
         data[ds] = dataset_block(pipeline, ds, [m for m in MODELS if m != "fosae_tuned"])
         if tuned and os.path.isfile(os.path.join(tuned, ds, "runs.txt")):
-            data[ds]["fosae_tuned"] = dataset_block(tuned, ds, ["fosae"])["fosae"]
+            row = dataset_block(tuned, ds, ["fosae"])["fosae"]
+            if any(row.values()):  # a tuned row with no value stays out
+                data[ds]["fosae_tuned"] = row
     return data
 
 
@@ -347,19 +349,28 @@ def style():
 
 def bar_groups(ax, series, colors, scale=100.0):
     """Grouped bars: one group for each dataset, one bar for each series.
-    `series[j][i]` is the list of values of series j on dataset i."""
+    `series[j][i]` is the list of values of series j on dataset i. A dataset
+    with no value in any series gets no group. A value of exactly 0 gets a
+    small "0" above the axis, so that it differs from a missing value."""
+    keep = [i for i in range(len(DATASETS)) if any(values[i] for values in series)]
     width = 0.8 / len(series)
     for j, values in enumerate(series):
-        for i, v in enumerate(values):
+        for x, i in enumerate(keep):
+            v = values[i]
             if not v:
                 continue
             sd = sample_std(v)
-            ax.bar(i - 0.4 + width * (j + 0.5), mean(v) * scale, width, color=colors[j],
+            pos = x - 0.4 + width * (j + 0.5)
+            ax.bar(pos, mean(v) * scale, width, color=colors[j],
                    edgecolor="black", linewidth=0.6,
                    yerr=None if sd is None else sd * scale,
                    error_kw={"elinewidth": 0.8, "capsize": 0, "ecolor": "black"})
-    ax.set_xticks(range(len(DATASETS)))
-    ax.set_xticklabels([n for _d, n in DATASETS])
+            if max(v) == 0:
+                ax.annotate("0", (pos, 0), xytext=(0, 1), textcoords="offset points",
+                            ha="center", va="bottom", fontsize=6)
+    ax.set_xticks(range(len(keep)))
+    ax.set_xticklabels([DATASETS[i][1] for i in keep])
+    ax.set_xlim(-0.5, len(keep) - 0.5)
     ax.set_ylim(bottom=0)
 
 
