@@ -4,10 +4,14 @@ Run this script from the public root, at the end of the pipeline:
 
     .venv-local/bin/python tools/analysis/final_results.py \\
         --pipeline workbench/eval/pipeline/2026-11-01 --out workbench/final-results \\
-        [--search out/search-2026-12-07] [--tuned workbench/eval/pipeline/2026-12-07-tuned]
+        --model workbench/eval/pipeline/2026-12-07-tuned [--search out/search-2026-12-07]
 
-The table uses the test clips and the default setting (blind A*, 10 min,
-8 GB, shared tasks, `plans_10m_shared`). The figure of the planning
+FOSAE is the configuration with the best validation loss of the search of
+each dataset, trained on that dataset only: the runs of `--model`. The
+random baseline Random keeps the FOSAE bindings, so it also comes from
+`--model`. GT values, GT objects and the Oracle use the ground-truth export
+only, and they come from `--pipeline`. The table uses the test clips and the
+default setting (blind A*, 10 min, 8 GB, shared tasks, `plans_10m_shared`). The figure of the planning
 settings and the figure of the search use the validation clips only. The
 search figure reads `best_epoch.json` only, never `test_metrics.json`.
 """
@@ -32,8 +36,11 @@ DATASETS = [("se", "SE"), ("havid", "HA-ViD"), ("kit", "KIT"), ("vidvrd", "VidVR
 SEARCH_NAME = {"se": "se", "havid": "havid", "kit": "kit3d", "vidvrd": "vidvrd"}
 REPS = ["rep1", "rep2", "rep3"]
 PLANS = "plans_10m_shared"
-MODELS = ["fosae", "fosae_tuned", "random", "gt_values", "gt_objects", "oracle"]
-LABEL = {"fosae": "FOSAE", "fosae_tuned": "FOSAE (tuned)", "random": "Random",
+MODELS = ["fosae", "random", "gt_values", "gt_objects", "oracle"]
+# The rows that depend on the FOSAE model: FOSAE, and Random, which keeps the
+# FOSAE bindings. The other rows use the ground-truth export only.
+MODEL_ROWS = ["fosae", "random"]
+LABEL = {"fosae": "FOSAE", "random": "Random",
          "gt_values": "GT values", "gt_objects": "GT objects", "oracle": "Oracle"}
 # (key, column title, higher is better, scale, decimals)
 METRICS = [("mAP", "mAP", True, 100.0, 2), ("R@50", "R@50", True, 100.0, 2),
@@ -283,16 +290,24 @@ def dataset_block(pipeline, ds, models, reps=REPS):
     return block
 
 
-def collect(pipeline, tuned=None):
-    """`{ds: {model: {metric: values}}}`. The values are fractions, and pixels
-    squared for the step error."""
+def model_folder(pipeline, model, ds):
+    """The folder of the FOSAE runs of `ds`: `model` when it has
+    `<ds>/runs.txt`, `pipeline` otherwise."""
+    if model and os.path.isfile(os.path.join(model, ds, "runs.txt")):
+        return model
+    return pipeline
+
+
+def collect(pipeline, model=None):
+    """`{ds: {row: {metric: values}}}`. FOSAE and Random come from
+    `model_folder`, GT values, GT objects and the Oracle from `pipeline`. The
+    values are fractions, and pixels squared for the step error."""
     data = {}
     for ds, _name in DATASETS:
-        data[ds] = dataset_block(pipeline, ds, [m for m in MODELS if m != "fosae_tuned"])
-        if tuned and os.path.isfile(os.path.join(tuned, ds, "runs.txt")):
-            row = dataset_block(tuned, ds, ["fosae"])["fosae"]
-            if any(row.values()):  # a tuned row with no value stays out
-                data[ds]["fosae_tuned"] = row
+        data[ds] = dataset_block(pipeline, ds, MODELS)
+        folder = model_folder(pipeline, model, ds)
+        if folder != pipeline:
+            data[ds].update(dataset_block(folder, ds, MODEL_ROWS))
     return data
 
 
@@ -313,21 +328,19 @@ def best_rep(pipeline, ds):
     return (min(found)[1], min(found)[0]) if found else None
 
 
-def collect_best(pipeline, tuned=None):
-    """`(data, chosen)`: the data of `collect`, with each FOSAE row replaced
-    by its run with the lowest validation loss. `chosen` is
-    `{(ds, model): (rep, best_val_BCE)}`."""
-    data, chosen = collect(pipeline, tuned), {}
+def collect_best(pipeline, model=None):
+    """`(data, chosen)`: the data of `collect`, with the FOSAE row of each
+    dataset replaced by its run with the lowest validation loss. `chosen` is
+    `{ds: (rep, best_val_BCE)}`."""
+    data, chosen = collect(pipeline, model), {}
     for ds, _name in DATASETS:
-        for model, folder in (("fosae", pipeline), ("fosae_tuned", tuned)):
-            if model not in data[ds]:
-                continue
-            pick = best_rep(folder, ds)
-            if pick is None:
-                del data[ds][model]
-                continue
-            data[ds][model] = dataset_block(folder, ds, ["fosae"], [pick[0]])["fosae"]
-            chosen[(ds, model)] = pick
+        folder = model_folder(pipeline, model, ds)
+        pick = best_rep(folder, ds)
+        if pick is None:
+            data[ds].pop("fosae", None)
+            continue
+        data[ds]["fosae"] = dataset_block(folder, ds, ["fosae"], [pick[0]])["fosae"]
+        chosen[ds] = pick
     return data, chosen
 
 
@@ -421,15 +434,16 @@ EXPLAIN = """\
 ## How to read the table
 
 Each row is a model or a reference source. Each column is one metric of the
-evaluation framework. All values come from the test clips. The planning
+evaluation framework. FOSAE and Random use the FOSAE runs of `{model}`.
+GT values, GT objects and the Oracle use `{pipeline}`. All values come from the test clips. The planning
 setting is the default: blind A*, 10 minutes and 8 GB for each task. All the
 sources plan the same tasks. `table_main.png` is the same table for slides,
 with a key only.
 
 ### Why a ± after a value
 
-FOSAE has 3 runs with the same configuration (rep1 to rep3). Training has
-random parts, so the runs can give different values.{tuned}
+FOSAE has 3 training runs of one configuration (rep1 to rep3). Training has
+random parts, so the runs can give different values.
 
 Each random source has several seeds, and each seed can give a different
 value. The table shows the mean, and after the ± the sample standard deviation
@@ -479,8 +493,8 @@ Papers on learned symbols show the mean and the standard deviation over
 several runs or seeds (`notes/lit/rw-notes/ahmetoglu2022deepsym.md`,
 `silver2023predicate.md`). RePro and VrdONE show one value for each method.
 `best_run_table.md` shows the choice that the rule permits. For each dataset,
-it keeps the FOSAE run{best_tuned} with the lowest validation loss (best
-validation BCE). This choice does not use the test clips.
+it keeps the FOSAE run with the lowest validation loss (best validation
+BCE). This choice does not use the test clips.
 
 ### Bold, Oracle and dashes
 
@@ -506,22 +520,19 @@ validation BCE). This choice does not use the test clips.
 """
 
 
-def main_table_md(data):
+def main_table_md(data, model="--model", pipeline="--pipeline"):
     counts, fewer = counts_lines(data)
     fewer_text = ("Cells with fewer values (one run has no value for the metric):\n\n" +
                   "\n".join("- %s" % f for f in fewer)) if fewer else \
         "Every cell has the full number of values of its model and metric."
-    tuned = any("fosae_tuned" in data.get(ds, {}) for ds, _n in DATASETS)
     return "\n".join(["# Main results, test clips, default setting", ""] + table_lines(data) +
-                     ["", EXPLAIN.format(counts="\n".join(counts), fewer=fewer_text, tuned=(
-                         "\nFOSAE (tuned) has 3 runs of the winning configuration of the search: "
-                         "its\nstage-1 run and its 2 stage-2 runs." if tuned else ""),
-                         best_tuned=" and the FOSAE (tuned) run" if tuned else "")])
+                     ["", EXPLAIN.format(counts="\n".join(counts), fewer=fewer_text,
+                                         model=model, pipeline=pipeline)])
 
 
 def best_run_md(data, chosen):
-    picks = ["%s %s: %s (best validation BCE %.5f)" % ((name, LABEL[m]) + chosen[(ds, m)])
-             for ds, name in DATASETS for m in ("fosae", "fosae_tuned") if (ds, m) in chosen]
+    picks = ["%s: %s (best validation BCE %.5f)" % ((name,) + chosen[ds])
+             for ds, name in DATASETS if ds in chosen]
     return "\n".join(
         ["# Best run by validation loss, test clips, default setting", "",
          "Each FOSAE row is the one run with the lowest best validation BCE, so it has no ±. "
@@ -648,8 +659,8 @@ SENSITIVITY = [[("60 s, 4 GB", "plans_60s_shared", "#a0a0a0"),
                 ("Merge-and-Shrink", "plans_10m_shared_mands", "#c8c8c8")]]
 
 
-def fig_sensitivity(pipeline, out):
-    data = [[[val_found(pipeline, ds, folder) for ds, _n in DATASETS]
+def fig_sensitivity(pipeline, out, model=None):
+    data = [[[val_found(model_folder(pipeline, model, ds), ds, folder) for ds, _n in DATASETS]
              for _l, folder, _g in panel] for panel in SENSITIVITY]
     if not any(v for panel in data for level in panel for v in level):
         say("skip: no validation plans under %s, so no sensitivity figure" % pipeline)
@@ -779,21 +790,22 @@ def main(argv=None):
     p.add_argument("--pipeline", required=True, help="the pipeline folder of the test run")
     p.add_argument("--out", required=True, help="the output folder")
     p.add_argument("--search", help="the folder of the search runs (rung 1 and rung 2)")
-    p.add_argument("--tuned", help="the pipeline folder of the tuned FOSAE runs")
+    p.add_argument("--model", help="the pipeline folder of the FOSAE runs to score: the "
+                   "search winner of each dataset. FOSAE and Random come from it")
     args = p.parse_args(argv)
     style()
     os.makedirs(args.out, exist_ok=True)
-    tuned = args.tuned if args.tuned and os.path.isdir(args.tuned) else None
-    if args.tuned and tuned is None:
-        say("skip: no tuned folder %s, so no tuned row" % args.tuned)
-    data = collect(args.pipeline, tuned)
-    if tuned and not any("fosae_tuned" in b for b in data.values()):
-        say("skip: no <dataset>/runs.txt under %s, so no tuned row" % tuned)
+    model = args.model if args.model and os.path.isdir(args.model) else None
+    for ds, _name in DATASETS:
+        if model_folder(args.pipeline, model, ds) == args.pipeline:
+            say("note: FOSAE and Random of %s come from %s (no %s/runs.txt under --model)"
+                % (ds, args.pipeline, ds))
+    data = collect(args.pipeline, model)
     with open(os.path.join(args.out, "main_table.md"), "w") as f:
-        f.write(main_table_md(data))
+        f.write(main_table_md(data, model or args.pipeline, args.pipeline))
     write_csv(data, os.path.join(args.out, "main_table.csv"))
     files = ["main_table.md", "main_table.csv"] + fig_table(data, args.out)
-    best, chosen = collect_best(args.pipeline, tuned)
+    best, chosen = collect_best(args.pipeline, model)
     if chosen:
         with open(os.path.join(args.out, "best_run_table.md"), "w") as f:
             f.write(best_run_md(best, chosen))
@@ -803,7 +815,7 @@ def main(argv=None):
     else:
         say("skip: no best_epoch.json of the runs in <dataset>/runs.txt, so no best run table")
     files += fig_main(data, args.out)
-    files += fig_sensitivity(args.pipeline, args.out)
+    files += fig_sensitivity(args.pipeline, args.out, model)
     if args.search:
         values = search_values(args.search) if os.path.isdir(args.search) else {}
         if fig_search(values, args.out):
@@ -812,7 +824,7 @@ def main(argv=None):
             say("skip: no rung-1 best_epoch.json under %s, so no search figure" % args.search)
     command = ".venv-local/bin/python tools/analysis/final_results.py --pipeline %s --out %s" % (
         args.pipeline, args.out)
-    for flag in ("search", "tuned"):
+    for flag in ("model", "search"):
         if getattr(args, flag):
             command += " --%s %s" % (flag, getattr(args, flag))
     with open(os.path.join(args.out, "README.md"), "w") as f:

@@ -178,19 +178,27 @@ class FakeFolderTest(unittest.TestCase):
         self.assertEqual(data["oracle"]["bit_union"], [0.01])
         self.assertEqual(data["random"]["found"], [])
 
-    def test_no_tuned_folder_gives_no_tuned_row(self):
-        for tuned in (None, os.path.join(self.tmp, "absent")):
-            data = fr.collect(self.tmp, tuned)
-            self.assertNotIn("fosae_tuned", data["se"])
+    def test_no_model_folder_reads_fosae_from_the_pipeline(self):
+        for model in (None, os.path.join(self.tmp, "absent")):
+            data = fr.collect(self.tmp, model)
+            self.assertEqual(data["se"]["fosae"]["mAP"], [0.1, 0.3])
             self.assertNotIn("FOSAE (tuned)", fr.main_table_md(data))
 
-    def test_tuned_folder_with_runs_list_gives_a_tuned_row(self):
-        tuned = os.path.join(self.tmp, "tuned")
-        _fake_pipeline(tuned)
-        _write(os.path.join(tuned, "se", "runs.txt"), "run\n")
-        data = fr.collect(self.tmp, tuned)
-        self.assertEqual(data["se"]["fosae_tuned"]["mAP"], [0.1, 0.3])
-        self.assertIn("FOSAE (tuned)", fr.main_table_md(data))
+    def test_model_folder_gives_fosae_and_random(self):
+        model = os.path.join(self.tmp, "model")
+        _fake_pipeline(model)
+        tri = os.path.join(model, "se", "triplet")
+        _write(os.path.join(tri, "rep1", "metrics_se.json"),
+               _metrics({"mAP": 0.9, "R@50": 0.2, "R@100": 0.3, "P@1": 0.4}, bcubed=0.05))
+        _write(os.path.join(tri, "random", "metrics_se.json"),
+               _metrics({"mAP": 0.5, "R@50": 0.0, "R@100": 0.0, "P@1": 0.0}, bcubed=0.02))
+        _write(os.path.join(tri, "gt_values_seed0", "metrics_se.json"),
+               _metrics({"mAP": 0.9}, fact={"mAP": 0.75, "R@50": 0.5, "R@100": 0.5, "P@1": 0.5}))
+        _write(os.path.join(model, "se", "runs.txt"), "run\n")
+        data = fr.collect(self.tmp, model)["se"]
+        self.assertEqual(data["fosae"]["mAP"], [0.9, 0.3])  # from the model folder
+        self.assertEqual(data["random"]["mAP"], [0.5])  # from the model folder
+        self.assertEqual(data["gt_values"]["mAP"], [0.25])  # from the pipeline folder
 
     def test_table_layout(self):
         text = fr.main_table_md(fr.collect(self.tmp))
@@ -229,14 +237,14 @@ class FakeFolderTest(unittest.TestCase):
         self._runs([0.5, 0.4, 0.6])
         self.assertEqual(fr.best_rep(self.tmp, "se"), ("rep2", 0.4))
         data, chosen = fr.collect_best(self.tmp)
-        self.assertEqual(chosen[("se", "fosae")], ("rep2", 0.4))
+        self.assertEqual(chosen["se"], ("rep2", 0.4))
         self.assertEqual(data["se"]["fosae"]["mAP"], [0.3])
         self.assertEqual(data["se"]["fosae"]["bit_safe"], [0.4])
         self.assertEqual(data["se"]["random"]["mAP"], [0.0])  # not a FOSAE row: unchanged
         self.assertEqual(fr.fig_table(data, self.tmp, "table_best_run", fr.BEST_KEY),
                          ["table_best_run.png", "table_best_run.pdf"])
         text = fr.best_run_md(data, chosen)
-        self.assertIn("SE FOSAE: rep2 (best validation BCE 0.40000)", text)
+        self.assertIn("SE: rep2 (best validation BCE 0.40000)", text)
 
     def test_counts_list_the_cells_with_fewer_values(self):
         data = {"se": {"fosae": dict((k, [0.1, 0.2, 0.3]) for k, _t, _h, _s, _n in fr.METRICS)},
