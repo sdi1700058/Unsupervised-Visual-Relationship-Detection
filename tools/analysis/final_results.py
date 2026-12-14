@@ -25,6 +25,9 @@ import sys
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.collections import LineCollection  # noqa: E402
+from matplotlib.container import ErrorbarContainer  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
 
 DATASETS = [("se", "SE"), ("havid", "HA-ViD"), ("kit", "KIT"), ("vidvrd", "VidVRD")]
@@ -44,11 +47,17 @@ METRICS = [("mAP", "mAP", True, 100.0, 2), ("R@50", "R@50", True, 100.0, 2),
            ("bit_union", "Bit error (union)", False, 100.0, 2)]
 OFFICIAL = ("mAP", "R@50", "R@100", "P@1")
 DASH = "–"
-NOTE = ("Relations: mAP to B-cubed F1. Planning: Found, Valid, Step error. "
-        "Successor prediction: Bit error. All values in % except the step error.")
-GRAY = {"fosae": "#000000", "random": "#595959", "gt_values": "#999999",
-        "gt_objects": "#d9d9d9", "oracle": "#ffffff"}
+NOTE = ("All values in % except Step error (px²). Mean ± std over training runs (FOSAE) "
+        "or seeds (random sources). Bold: best non-oracle value.")
+# One color for each model in every figure. Oracle is a neutral gray: it is
+# the upper reference, not a competitor.
+COLOR = {"fosae": "#257de0", "random": "#f47230", "gt_values": "#00b894",
+         "gt_objects": "#f2a600", "oracle": "#d9d9d9"}
 BAR_MODELS = ["fosae", "random", "gt_values", "gt_objects", "oracle"]
+INK = "#222222"  # the error bars and the "0" marks
+ERR = {"elinewidth": 0.8, "capsize": 2, "capthick": 0.8, "ecolor": INK}
+STD_LABEL = "± 1 std"
+EDGE = {"edgecolor": "black", "linewidth": 0.6}
 
 
 def say(text):
@@ -347,13 +356,25 @@ def style():
                          "axes.grid": False, "legend.frameon": False, "pdf.fonttype": 42})
 
 
+def std_handle():
+    """An error bar with no data and no axes. It is the "± 1 std" entry of a
+    legend, in the style of the error bars of the bars."""
+    cap = Line2D([], [], color=INK, markeredgewidth=ERR["capthick"],
+                 markersize=2 * ERR["capsize"])
+    bar = LineCollection([], colors=INK, linewidths=ERR["elinewidth"])
+    return ErrorbarContainer((None, (cap,), (bar,)), has_xerr=False, has_yerr=True)
+
+
 def bar_groups(ax, series, colors, scale=100.0):
     """Grouped bars: one group for each dataset, one bar for each series.
     `series[j][i]` is the list of values of series j on dataset i. A dataset
-    with no value in any series gets no group. A value of exactly 0 gets a
-    small "0" above the axis, so that it differs from a missing value."""
+    with no value in any series gets no group. A missing value gets no mark.
+    A value of exactly 0 gets a small "0" on the axis. A positive value too
+    small to see gets a bar of 1 % of the axis height. The error bar is
+    ± 1 sample standard deviation, drawn only when it is not 0."""
     keep = [i for i in range(len(DATASETS)) if any(values[i] for values in series)]
     width = 0.8 / len(series)
+    small = []
     for j, values in enumerate(series):
         for x, i in enumerate(keep):
             v = values[i]
@@ -361,17 +382,20 @@ def bar_groups(ax, series, colors, scale=100.0):
                 continue
             sd = sample_std(v)
             pos = x - 0.4 + width * (j + 0.5)
-            ax.bar(pos, mean(v) * scale, width, color=colors[j],
-                   edgecolor="black", linewidth=0.6,
-                   yerr=None if sd is None else sd * scale,
-                   error_kw={"elinewidth": 0.8, "capsize": 0, "ecolor": "black"})
+            bars = ax.bar(pos, mean(v) * scale, width, color=colors[j],
+                          yerr=sd * scale if sd else None, error_kw=ERR, **EDGE)
             if max(v) == 0:
                 ax.annotate("0", (pos, 0), xytext=(0, 1), textcoords="offset points",
-                            ha="center", va="bottom", fontsize=6)
+                            ha="center", va="bottom", fontsize=8, color=INK)
+            elif mean(v) > 0:
+                small.append(bars.patches[0])
     ax.set_xticks(range(len(keep)))
     ax.set_xticklabels([DATASETS[i][1] for i in keep])
     ax.set_xlim(-0.5, len(keep) - 0.5)
     ax.set_ylim(bottom=0)
+    floor = 0.01 * ax.get_ylim()[1]
+    for patch in small:
+        patch.set_height(max(patch.get_height(), floor))
 
 
 def tag(ax, text):
@@ -387,29 +411,33 @@ def save(fig, out, name):
 
 
 def fig_main(data, out):
-    fig, axes = plt.subplots(2, 2, figsize=(6.5, 4.6))
-    panels = [("mAP", "mAP (%)"), ("found", "Plans found (%)"),
-              ("valid", "Plans valid (%)"), ("bit_safe", "Bit error, safe (%)")]
-    for ax, (key, ylabel), letter in zip(axes.flat, panels, "abcd"):
+    """Four panels in the column order of the table: relations, planning,
+    successor prediction. The axis labels use the column titles of the table."""
+    fig, axes = plt.subplots(2, 2, figsize=(6.5, 4.8))
+    title = dict((k, (t, h)) for k, t, h, _s, _n in METRICS)
+    for ax, key, letter in zip(axes.flat, ("mAP", "found", "valid", "bit_safe"), "abcd"):
         bar_groups(ax, [[data[ds].get(m, {}).get(key) for ds, _n in DATASETS]
-                        for m in BAR_MODELS], [GRAY[m] for m in BAR_MODELS])
-        ax.set_ylabel(ylabel)
+                        for m in BAR_MODELS], [COLOR[m] for m in BAR_MODELS])
+        text, higher = title[key]
+        ax.set_ylabel("%s (%%)%s" % (text, "" if higher else "\n(lower is better)"))
         tag(ax, "(%s)" % letter)
-    fig.legend([Patch(facecolor=GRAY[m], edgecolor="black", linewidth=0.6)
-                for m in BAR_MODELS], [LABEL[m] for m in BAR_MODELS],
-               loc="upper center", ncol=len(BAR_MODELS), bbox_to_anchor=(0.5, 1.0))
+    handles = [Patch(facecolor=COLOR[m], **EDGE) for m in BAR_MODELS]
+    fig.legend(handles + [std_handle()], [LABEL[m] for m in BAR_MODELS] + [STD_LABEL],
+               loc="upper center", ncol=len(BAR_MODELS) + 1, bbox_to_anchor=(0.5, 1.0),
+               handlelength=1.4, handletextpad=0.5, columnspacing=1.2)
     fig.tight_layout(rect=(0, 0, 1, 0.94))
     return save(fig, out, "fig_main")
 
 
-# (level, test folder name, gray). Black is the default setting.
-SENSITIVITY = [[("60 s, 4 GB", "plans_60s_shared", "#bfbfbf"),
-                ("10 min, 8 GB", "plans_10m_shared", "#000000")],
-               [("Per-source tasks", "plans_10m", "#bfbfbf"),
-                ("Shared tasks", "plans_10m_shared", "#000000")],
-               [("Blind A*", "plans_10m_shared", "#000000"),
-                ("LM-Cut", "plans_10m_shared_lmcut", "#808080"),
-                ("Merge-and-Shrink", "plans_10m_shared_mands", "#ffffff")]]
+# (level, test folder name, color). Blue is the default setting, the FOSAE
+# setting of the main table.
+SENSITIVITY = [[("60 s, 4 GB", "plans_60s_shared", "#bdbdbd"),
+                ("10 min, 8 GB", "plans_10m_shared", COLOR["fosae"])],
+               [("Per-source tasks", "plans_10m", "#bdbdbd"),
+                ("Shared tasks", "plans_10m_shared", COLOR["fosae"])],
+               [("Blind A*", "plans_10m_shared", COLOR["fosae"]),
+                ("LM-Cut", "plans_10m_shared_lmcut", "#737373"),
+                ("Merge-and-Shrink", "plans_10m_shared_mands", "#bdbdbd")]]
 
 
 def fig_sensitivity(pipeline, out):
@@ -418,46 +446,54 @@ def fig_sensitivity(pipeline, out):
     if not any(v for panel in data for level in panel for v in level):
         say("skip: no validation plans under %s, so no sensitivity figure" % pipeline)
         return []
-    fig, axes = plt.subplots(1, 3, figsize=(7.0, 2.9), sharey=True)
-    for ax, panel, series, letter in zip(axes, SENSITIVITY, data, "abc"):
+    fig, axes = plt.subplots(1, 3, figsize=(6.5, 2.9), sharey=True)
+    for k, (ax, panel, series, letter) in enumerate(zip(axes, SENSITIVITY, data, "abc")):
         bar_groups(ax, series, [g for _l, _f, g in panel])
         ax.set_ylim(0, 100)
-        ax.legend([Patch(facecolor=g, edgecolor="black", linewidth=0.6) for _l, _f, g in panel],
-                  [l for l, _f, _g in panel], loc="lower left", bbox_to_anchor=(0.0, 1.02),
-                  ncol=1, borderaxespad=0, handlelength=1.2)
+        handles = [Patch(facecolor=g, **EDGE) for _l, _f, g in panel]
+        labels = [l for l, _f, _g in panel]
+        if k == 0:
+            handles.append(std_handle())
+            labels.append(STD_LABEL)
+        ax.legend(handles, labels, loc="lower left", bbox_to_anchor=(0.0, 1.02), ncol=1,
+                  borderaxespad=0, handlelength=1.2, handletextpad=0.5)
         ax.text(0.02, 0.98, "(%s)" % letter, transform=ax.transAxes, ha="left", va="top")
-    axes[0].set_ylabel("Plans found, validation (%)")
+    axes[0].set_ylabel("Found (%)\nFOSAE, validation clips")
     fig.tight_layout()
     return save(fig, out, "fig_planning_sensitivity_val")
 
 
 def fig_search(values, out):
-    """One panel for each dataset: the rung-1 `best_val_BCE` of each
-    configuration. False when there is no value."""
+    """One row for each dataset, one dot for each configuration at its
+    stage-1 (rung-1) `best_val_BCE`. The winner has the lowest mean of its
+    stage-2 seeds, so it is not always the leftmost dot. False when there
+    is no value."""
     names = [(ds, n) for ds, n in DATASETS if ds in values]
     if not names:
         return False
-    fig, axes = plt.subplots(2, 2, figsize=(6.5, 9.0))
-    for ax, (ds, name), letter in zip(axes.flat, names, "abcd"):
+    # (label, color, dot area) in the order of drawing: the winner is on top
+    kinds = [("Other configurations", "#d9d9d9", 22), ("Anchor (cfg0)", "#595959", 30),
+             ("Winner (stage 2)", COLOR["fosae"], 44)]
+    fig, ax = plt.subplots(figsize=(6.5, 0.4 * len(names) + 1.0))
+    for row, (ds, name) in enumerate(names):
         vals, winner = values[ds]["values"], values[ds]["winner"]
-        order = sorted(vals, key=lambda i: (vals[i], i))
-        colors = ["#000000" if i == winner else "#595959" if i == 0 else "#d9d9d9"
-                  for i in order]
-        ax.barh(range(len(order)), [vals[i] for i in order], color=colors,
-                edgecolor="black", linewidth=0.6)
-        ax.set_yticks(range(len(order)))
-        ax.set_yticklabels(["cfg%d" % i for i in order])
-        ax.invert_yaxis()
-        ax.set_xlabel("Best validation BCE")
-        ax.text(0.0, 1.02, "(%s) %s" % (letter, name), transform=ax.transAxes, ha="left",
-                va="bottom")
-    for ax in list(axes.flat)[len(names):]:
-        ax.axis("off")
-    fig.legend([Patch(facecolor=c, edgecolor="black", linewidth=0.6)
-                for c in ("#000000", "#595959", "#d9d9d9")],
-               ["Winner", "cfg0 (anchor)", "Other"], loc="upper center", ncol=3,
-               bbox_to_anchor=(0.5, 1.0))
-    fig.tight_layout(rect=(0, 0, 1, 0.96))
+        ax.axhline(row, color="#eeeeee", linewidth=0.8, zorder=0)
+        groups = [[i for i in vals if i not in (0, winner)], [0], [winner]]
+        for (_l, color, area), keys in zip(kinds, groups):
+            xs = [vals[i] for i in keys if i in vals]
+            ax.scatter(xs, [row] * len(xs), s=area, color=color, edgecolors="black",
+                       linewidths=0.6, zorder=2)
+    ax.set_yticks(range(len(names)))
+    ax.set_yticklabels([n for _d, n in names])
+    ax.set_ylim(len(names) - 0.5, -0.5)
+    ax.tick_params(axis="y", length=0)
+    ax.spines["left"].set_visible(False)
+    ax.set_xlabel("Best validation BCE, stage 1 (lower is better)")
+    fig.legend([Line2D([], [], linestyle="none", marker="o", markersize=math.sqrt(a),
+                       markerfacecolor=c, markeredgecolor="black", markeredgewidth=0.6)
+                for _l, c, a in reversed(kinds)], [l for l, _c, _a in reversed(kinds)],
+               loc="upper center", ncol=3, bbox_to_anchor=(0.5, 1.0))
+    fig.tight_layout(rect=(0, 0, 1, 0.9))
     save(fig, out, "fig_search_val")
     return True
 
