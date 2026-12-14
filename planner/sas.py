@@ -17,6 +17,8 @@ from planner.pddl.planner import find_fast_downward
 PLANNERS = ("blind", "lmcut", "mands", "lama_first")
 # The Merge-and-Shrink search of Latplan (AMA3). Fast Downward 24.06 needs
 # the parentheses after each scoring function.
+# Fast Downward 24.06.0 passes these options in the wrong order (issue1173),
+# so use 24.06.1 or later (planner/install_fd.sh).
 MANDS = ("astar(merge_and_shrink(shrink_strategy=shrink_bisimulation(greedy=false),"
          "merge_strategy=merge_sccs(order_of_sccs=topological,"
          "merge_selector=score_based_filtering(scoring_functions="

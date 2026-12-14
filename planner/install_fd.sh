@@ -22,7 +22,9 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FD_URL="https://github.com/aibasel/downward.git"
-FD_TAG="${FD_TAG:-release-24.06.0}"   # tagged release, for a reproducible build
+# 24.06.1 fixes the order of the merge-and-shrink options of 24.06.0
+# (issue1173: max_states got the value of threshold_before_merge).
+FD_TAG="${FD_TAG:-release-24.06.1}"   # tagged release, for a reproducible build
 
 DEPS_DIR="${PROJECT_DIR}/data/deps"
 FD_DIR="${DEPS_DIR}/fast-downward"
