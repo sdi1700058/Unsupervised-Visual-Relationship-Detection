@@ -25,10 +25,8 @@ import sys
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.collections import LineCollection  # noqa: E402
-from matplotlib.container import ErrorbarContainer  # noqa: E402
-from matplotlib.lines import Line2D  # noqa: E402
-from matplotlib.patches import Patch  # noqa: E402
+from matplotlib.legend_handler import HandlerBase  # noqa: E402
+from matplotlib.patches import Patch, Rectangle  # noqa: E402
 
 DATASETS = [("se", "SE"), ("havid", "HA-ViD"), ("kit", "KIT"), ("vidvrd", "VidVRD")]
 SEARCH_NAME = {"se": "se", "havid": "havid", "kit": "kit3d", "vidvrd": "vidvrd"}
@@ -46,17 +44,20 @@ METRICS = [("mAP", "mAP", True, 100.0, 2), ("R@50", "R@50", True, 100.0, 2),
            ("bit_safe", "Bit error (safe)", False, 100.0, 2),
            ("bit_union", "Bit error (union)", False, 100.0, 2)]
 OFFICIAL = ("mAP", "R@50", "R@100", "P@1")
+# The column groups of the table: relations, planning, successor prediction.
+GROUPS = [("Relations", 6), ("Planning", 3), ("Successor", 2)]
 DASH = "–"
-NOTE = ("All values in % except Step error (px²). Mean ± std over training runs (FOSAE) "
-        "or seeds (random sources). Bold: best non-oracle value.")
+KEY = ("Values in % (Step error in px²). Mean ± std over the training runs (FOSAE) or the "
+       "seeds (random sources). Bold: best value without the Oracle. ↓: lower is better. "
+       "–: no value. Test clips, default setting (blind A*, 10 min, 8 GB, shared tasks).")
 # One color for each model in every figure. Oracle is a neutral gray: it is
 # the upper reference, not a competitor.
 COLOR = {"fosae": "#257de0", "random": "#f47230", "gt_values": "#00b894",
          "gt_objects": "#f2a600", "oracle": "#d9d9d9"}
 BAR_MODELS = ["fosae", "random", "gt_values", "gt_objects", "oracle"]
-INK = "#222222"  # the error bars and the "0" marks
-ERR = {"elinewidth": 0.8, "capsize": 2, "capthick": 0.8, "ecolor": INK}
-STD_LABEL = "± 1 std"
+INK = "#222222"  # the "0" marks
+ALPHA = 0.35  # the light top of a bar: from the mean to the mean plus 1 std
+STD_LABEL = "Light top: + 1 std"
 EDGE = {"edgecolor": "black", "linewidth": 0.6}
 
 
@@ -139,14 +140,15 @@ def numbers(values):
     return [float(v) for v in values if v is not None]
 
 
-def relation_numbers(pipeline, ds):
-    """`{model: {metric: values}}` of the relation metrics of one dataset."""
+def relation_numbers(pipeline, ds, reps=REPS):
+    """`{model: {metric: values}}` of the relation metrics of one dataset.
+    `reps` are the FOSAE runs to read."""
     root = os.path.join(pipeline, ds, "triplet")
 
     def docs(src):
         return (load_json(os.path.join(root, src, "metrics_%s.json" % ds)),
                 load_json(os.path.join(root, src, "ivt_%s.json" % ds)))
-    groups = [("fosae", REPS), ("random", sources(root, "random*")),
+    groups = [("fosae", reps), ("random", sources(root, "random*")),
               ("gt_values", sources(root, "gt_values*")),
               ("gt_objects", sources(root, "gt_objects*"))]
     out = {}
@@ -222,10 +224,10 @@ def median_step(records):
     return xs[mid] if len(xs) % 2 else (xs[mid - 1] + xs[mid]) / 2.0
 
 
-def planning_numbers(pipeline, ds):
+def planning_numbers(pipeline, ds, reps=REPS):
     """`{model: {found, valid, step}}`, one value for each repeat or seed."""
     root = os.path.join(pipeline, ds, PLANS)
-    groups = [("fosae", REPS), ("random", sources(root, "random*")),
+    groups = [("fosae", reps), ("random", sources(root, "random*")),
               ("gt_values", sources(root, "gt_values*")),
               ("gt_objects", sources(root, "gt_objects*")), ("oracle", ["oracle"])]
     out = {}
@@ -246,11 +248,15 @@ SUCCESSOR_SOURCE = {"fosae": "learned", "random": "random", "gt_values": "gt_val
                     "gt_objects": "gt_objects", "oracle": "oracle"}
 
 
-def successor_numbers(pipeline, ds):
-    """`{model: {bit_safe, bit_union}}`: the micro bit error of the segment unit."""
+def successor_numbers(pipeline, ds, reps=REPS):
+    """`{model: {bit_safe, bit_union}}`: the micro bit error of the segment unit.
+    The FOSAE rows ("learned") have the repeat numbers 1 to 3 of `reps`."""
     doc = load_json(os.path.join(pipeline, ds, "successor", "successor_%s.json" % ds))
+    keep = set(int(r[len("rep"):]) for r in reps)
     seen = {}
     for r in (doc or {}).get("rows") or []:
+        if r.get("source") == "learned" and r.get("repeat_or_seed") not in keep:
+            continue
         if r.get("unit") == "segment" and r.get("rule") in ("safe", "union"):
             seen.setdefault((r.get("source"), r["rule"]), []).append(
                 (r.get("repeat_or_seed"), get(r, "result", "model", "bit_error", "micro")))
@@ -261,9 +267,9 @@ def successor_numbers(pipeline, ds):
     return out
 
 
-def dataset_block(pipeline, ds, models):
-    parts = (relation_numbers(pipeline, ds), planning_numbers(pipeline, ds),
-             successor_numbers(pipeline, ds))
+def dataset_block(pipeline, ds, models, reps=REPS):
+    parts = (relation_numbers(pipeline, ds, reps), planning_numbers(pipeline, ds, reps),
+             successor_numbers(pipeline, ds, reps))
     block = {}
     for m in models:
         cells = dict((k, []) for k, _t, _h, _s, _n in METRICS)
@@ -284,6 +290,41 @@ def collect(pipeline, tuned=None):
             if any(row.values()):  # a tuned row with no value stays out
                 data[ds]["fosae_tuned"] = row
     return data
+
+
+def best_rep(pipeline, ds):
+    """`(rep, best_val_BCE)` of the run of `<ds>/runs.txt` with the lowest
+    validation loss, or None. It reads `best_epoch.json` only, so the choice
+    uses the validation clips and never the test clips."""
+    try:
+        with open(os.path.join(pipeline, ds, "runs.txt")) as f:
+            runs = [line.strip() for line in f if line.strip()]
+    except (IOError, OSError):
+        return None
+    found = []
+    for rep, run in zip(REPS, runs):
+        value = get(load_json(os.path.join(run, "best_epoch.json")), "best_val_BCE")
+        if value is not None:
+            found.append((float(value), rep))
+    return (min(found)[1], min(found)[0]) if found else None
+
+
+def collect_best(pipeline, tuned=None):
+    """`(data, chosen)`: the data of `collect`, with each FOSAE row replaced
+    by its run with the lowest validation loss. `chosen` is
+    `{(ds, model): (rep, best_val_BCE)}`."""
+    data, chosen = collect(pipeline, tuned), {}
+    for ds, _name in DATASETS:
+        for model, folder in (("fosae", pipeline), ("fosae_tuned", tuned)):
+            if model not in data[ds]:
+                continue
+            pick = best_rep(folder, ds)
+            if pick is None:
+                del data[ds][model]
+                continue
+            data[ds][model] = dataset_block(folder, ds, ["fosae"], [pick[0]])["fosae"]
+            chosen[(ds, model)] = pick
+    return data, chosen
 
 
 def val_found(pipeline, ds, folder):
@@ -320,21 +361,144 @@ def search_values(search):
 
 
 # ------------------------------------------------------------ writers ----
-def main_table_md(data):
+def bold_cells(block, models):
+    """`{metric: set of models}`: the best non-oracle means of one dataset."""
+    return dict((k, best_models(dict((m, block[m][k]) for m in models if m != "oracle"),
+                                h, s, n)) for k, _t, h, s, n in METRICS)
+
+
+def table_lines(data):
     titles = [t for _k, t, _h, _s, _n in METRICS]
-    lines = ["# Main results, test clips, default setting", "", NOTE, "",
-             "| Dataset | Model | %s |" % " | ".join(titles),
+    lines = ["| Dataset | Model | %s |" % " | ".join(titles),
              "|---|---|%s" % ("---:|" * len(titles))]
     for ds, name in DATASETS:
         block = data.get(ds) or {}
         models = [m for m in MODELS if m in block]
-        bold = dict((k, best_models(dict((m, block[m][k]) for m in models if m != "oracle"),
-                                    h, s, n)) for k, _t, h, s, n in METRICS)
+        bold = bold_cells(block, models)
         for i, m in enumerate(models):
             cells = [fmt_cell(block[m][k], s, n, m in bold[k]) for k, _t, _h, s, n in METRICS]
             lines.append("| %s | %s | %s |" % (name if i == 0 else "", LABEL[m],
                                                " | ".join(cells)))
-    return "\n".join(lines) + "\n"
+    return lines
+
+
+def count_text(nums):
+    """"3", "2 to 3" or a dash: the numbers of values of the cells."""
+    nums = sorted(set(n for n in nums if n))
+    if not nums:
+        return DASH
+    return str(nums[0]) if len(nums) == 1 else "%d to %d" % (nums[0], nums[-1])
+
+
+def counts_lines(data):
+    """The number of values behind each mean, and the cells with fewer
+    values than the same model and metric on the other datasets."""
+    keys = [k for k, _t, _h, _s, _n in METRICS]
+    models = [m for m in MODELS if any(m in data.get(ds, {}) for ds, _n in DATASETS)]
+
+    def n_of(ds, m, k):
+        return len(data.get(ds, {}).get(m, {}).get(k) or [])
+    lines = ["| Model | %s |" % " | ".join(t for _k, t, _h, _s, _n in METRICS),
+             "|---|%s" % ("---:|" * len(keys))]
+    fewer = []
+    for m in models:
+        cells = []
+        for k, title, _h, _s, _n in METRICS:
+            nums = [n_of(ds, m, k) for ds, _name in DATASETS]
+            cells.append(count_text(nums))
+            top = max(nums)
+            fewer += ["%s, %s, %s: %d of %d" % (name, LABEL[m], title, n_of(ds, m, k), top)
+                      for ds, name in DATASETS if 0 < n_of(ds, m, k) < top]
+        lines.append("| %s | %s |" % (LABEL[m], " | ".join(cells)))
+    return lines, fewer
+
+
+EXPLAIN = """\
+## How to read the table
+
+Each row is a model or a reference source. Each column is one metric of the
+evaluation framework. All values come from the test clips and the default
+setting: blind A*, 10 minutes and 8 GB for each task, and the same tasks for
+all the sources. `table_main.png` is the same table for slides, with a key only.
+
+### Why a ± after a value
+
+FOSAE trains 3 times, each time from different random starting weights (rep1
+to rep3).{tuned} Each random source runs with several seeds. Each run or seed gives
+a different value. The table shows the mean, and after the ± the sample
+standard deviation (n - 1 in the denominator). The ± shows how much a result
+changes from one run to the next. The Oracle has no random part, so it has one
+value and no ±. In the figures, the light top of a bar shows the mean plus 1
+standard deviation.
+
+Number of values behind each mean (n), over the 4 datasets:
+
+{counts}
+
+{fewer}
+
+### Why percentages
+
+Most metrics are shares, a fraction between 0 and 1. mAP, R@50, R@100, P@1,
+Pair AP and B-cubed F1 measure the relation predictions. Found and Valid are
+the shares of the planning tasks with a plan and with a valid plan. The bit
+errors are the shares of wrong bits in the predicted next state. The table
+multiplies each share by 100. This does not change the result: 0.2345 and
+23.45 % are the same value. The relation detection papers, from VidVRD on,
+show these metrics in %, so the table does the same. The Step error is not a
+share. It is the median, over the checked plans, of the mean squared error of
+the box positions, so it stays in px².
+
+### Why the mean and not the best run
+
+The best of the 3 runs on the test clips uses the test clips to make a choice.
+The rule of the supervisors (`notes/thesis/SUPERVISOR.md`, section 6) forbids
+this: every choice uses the train and validation clips, and the test clips
+make the final table once. The best test run also gives a value that a new
+training run does not reach on average. The usual practice is to show the mean
+and the standard deviation over several runs. `best_run_table.md` shows the
+choice that the rule permits: for each dataset, the FOSAE run with the lowest
+validation loss (best validation BCE), chosen without the test clips.
+
+### Bold, Oracle and dashes
+
+- Bold: the best mean of each column in each dataset, without the Oracle.
+  Higher is better, except for the Step error and the bit errors. Equal means
+  are all bold. A column with all means equal has no bold.
+- Oracle: it uses the ground-truth labels in place of the learned states. It
+  is the upper reference, not a competitor, so it gets no bold.
+- A dash means that the cell has no value:
+  - Valid and Step error: the plan check needs the box decoder of a FOSAE run.
+    GT values, GT objects and the Oracle use the ground-truth labels, which
+    have no decoder. The Step error also needs at least one found plan, and
+    Random finds none.
+  - B-cubed F1: GT values and GT objects have no name-free result of their own
+    (their file holds a copy of the rep1 result, so the table does not use it).
+  - Bit errors on VidVRD: the successor test needs action labels, and VidVRD
+    has none.
+"""
+
+
+def main_table_md(data):
+    counts, fewer = counts_lines(data)
+    fewer_text = ("Cells with fewer values (one run gave no value):\n\n" +
+                  "\n".join("- %s" % f for f in fewer)) if fewer else \
+        "Every cell has the full number of values of its model and metric."
+    tuned = any("fosae_tuned" in data.get(ds, {}) for ds, _n in DATASETS)
+    return "\n".join(["# Main results, test clips, default setting", ""] + table_lines(data) +
+                     ["", EXPLAIN.format(counts="\n".join(counts), fewer=fewer_text, tuned=(
+                         " FOSAE (tuned) also trains 3 times, with the winning configuration\n"
+                         "of the search." if tuned else ""))])
+
+
+def best_run_md(data, chosen):
+    picks = ["%s %s: %s (best validation BCE %.5f)" % ((name, LABEL[m]) + chosen[(ds, m)])
+             for ds, name in DATASETS for m in ("fosae", "fosae_tuned") if (ds, m) in chosen]
+    return "\n".join(
+        ["# Best run by validation loss, test clips, default setting", "",
+         "Each FOSAE row is the one run with the lowest best validation BCE, so it has no ±. "
+         "The other rows are the same as in `main_table.md`.", ""] + table_lines(data) +
+        ["", "Chosen runs:", ""] + ["- %s" % p for p in picks]) + "\n"
 
 
 def write_csv(data, path):
@@ -356,13 +520,25 @@ def style():
                          "axes.grid": False, "legend.frameon": False, "pdf.fonttype": 42})
 
 
-def std_handle():
-    """An error bar with no data and no axes. It is the "± 1 std" entry of a
-    legend, in the style of the error bars of the bars."""
-    cap = Line2D([], [], color=INK, markeredgewidth=ERR["capthick"],
-                 markersize=2 * ERR["capsize"])
-    bar = LineCollection([], colors=INK, linewidths=ERR["elinewidth"])
-    return ErrorbarContainer((None, (cap,), (bar,)), has_xerr=False, has_yerr=True)
+class StdKey(object):
+    """The legend entry of the light top of the bars."""
+
+
+class StdKeyHandler(HandlerBase):
+    """Draws a `StdKey`: a gray bar with a light top, as the bars have."""
+
+    def create_artists(self, legend, orig_handle, xdescent, ydescent, width, height,
+                       fontsize, trans):
+        x, y, cut = -xdescent, -ydescent, 0.55 * height
+        return [Rectangle((x, y), width, cut, facecolor="#7f7f7f", transform=trans, **EDGE),
+                Rectangle((x, y + cut), width, height - cut, facecolor="#7f7f7f", alpha=ALPHA,
+                          linewidth=0, transform=trans)]
+
+
+def legend_with_std(owner, handles, labels, **kwargs):
+    """A legend of `handles` and `labels`, with the light top entry last."""
+    return owner.legend(handles + [StdKey()], labels + [STD_LABEL],
+                        handler_map={StdKey: StdKeyHandler()}, handleheight=1.3, **kwargs)
 
 
 def bar_groups(ax, series, colors, scale=100.0):
@@ -370,8 +546,9 @@ def bar_groups(ax, series, colors, scale=100.0):
     `series[j][i]` is the list of values of series j on dataset i. A dataset
     with no value in any series gets no group. A missing value gets no mark.
     A value of exactly 0 gets a small "0" on the axis. A positive value too
-    small to see gets a bar of 1 % of the axis height. The error bar is
-    ± 1 sample standard deviation, drawn only when it is not 0."""
+    small to see gets a bar of 1 % of the axis height. The solid bar is the
+    mean. A light top of the same color goes up to the mean plus 1 sample
+    standard deviation. A bar with 1 value or a std of 0 has no light top."""
     keep = [i for i in range(len(DATASETS)) if any(values[i] for values in series)]
     width = 0.8 / len(series)
     small = []
@@ -382,8 +559,10 @@ def bar_groups(ax, series, colors, scale=100.0):
                 continue
             sd = sample_std(v)
             pos = x - 0.4 + width * (j + 0.5)
-            bars = ax.bar(pos, mean(v) * scale, width, color=colors[j],
-                          yerr=sd * scale if sd else None, error_kw=ERR, **EDGE)
+            if sd:
+                ax.bar(pos, (mean(v) + sd) * scale, width, color=colors[j], alpha=ALPHA,
+                       linewidth=0, zorder=1)
+            bars = ax.bar(pos, mean(v) * scale, width, color=colors[j], zorder=2, **EDGE)
             if max(v) == 0:
                 ax.annotate("0", (pos, 0), xytext=(0, 1), textcoords="offset points",
                             ha="center", va="bottom", fontsize=8, color=INK)
@@ -419,12 +598,13 @@ def fig_main(data, out):
         bar_groups(ax, [[data[ds].get(m, {}).get(key) for ds, _n in DATASETS]
                         for m in BAR_MODELS], [COLOR[m] for m in BAR_MODELS])
         text, higher = title[key]
-        ax.set_ylabel("%s (%%)%s" % (text, "" if higher else "\n(lower is better)"))
+        text = text.replace(" (safe)", ", safe")
+        ax.set_ylabel("%s (%%)%s" % (text, "" if higher else "\nlower is better"))
         tag(ax, "(%s)" % letter)
-    handles = [Patch(facecolor=COLOR[m], **EDGE) for m in BAR_MODELS]
-    fig.legend(handles + [std_handle()], [LABEL[m] for m in BAR_MODELS] + [STD_LABEL],
-               loc="upper center", ncol=len(BAR_MODELS) + 1, bbox_to_anchor=(0.5, 1.0),
-               handlelength=1.4, handletextpad=0.5, columnspacing=1.2)
+    legend_with_std(fig, [Patch(facecolor=COLOR[m], **EDGE) for m in BAR_MODELS],
+                    [LABEL[m] for m in BAR_MODELS], loc="upper center",
+                    ncol=len(BAR_MODELS) + 1, bbox_to_anchor=(0.5, 1.0), handlelength=1.4,
+                    handletextpad=0.5, columnspacing=1.2)
     fig.tight_layout(rect=(0, 0, 1, 0.94))
     return save(fig, out, "fig_main")
 
@@ -452,11 +632,12 @@ def fig_sensitivity(pipeline, out):
         ax.set_ylim(0, 100)
         handles = [Patch(facecolor=g, **EDGE) for _l, _f, g in panel]
         labels = [l for l, _f, _g in panel]
+        place = dict(loc="lower left", bbox_to_anchor=(0.0, 1.02), ncol=1, borderaxespad=0,
+                     handlelength=1.2, handletextpad=0.5)
         if k == 0:
-            handles.append(std_handle())
-            labels.append(STD_LABEL)
-        ax.legend(handles, labels, loc="lower left", bbox_to_anchor=(0.0, 1.02), ncol=1,
-                  borderaxespad=0, handlelength=1.2, handletextpad=0.5)
+            legend_with_std(ax, handles, labels, **place)
+        else:
+            ax.legend(handles, labels, **place)
         ax.text(0.02, 0.98, "(%s)" % letter, transform=ax.transAxes, ha="left", va="top")
     axes[0].set_ylabel("Found (%)\nFOSAE, validation clips")
     fig.tight_layout()
@@ -464,38 +645,104 @@ def fig_sensitivity(pipeline, out):
 
 
 def fig_search(values, out):
-    """One row for each dataset, one dot for each configuration at its
-    stage-1 (rung-1) `best_val_BCE`. The winner has the lowest mean of its
-    stage-2 seeds, so it is not always the leftmost dot. False when there
-    is no value."""
+    """One panel for each dataset: the stage-1 (rung-1) `best_val_BCE` of each
+    configuration, best at the top. The winner has the lowest mean of its
+    stage-2 seeds, so it is not always the top bar. False when there is no
+    value."""
     names = [(ds, n) for ds, n in DATASETS if ds in values]
     if not names:
         return False
-    # (label, color, dot area) in the order of drawing: the winner is on top
-    kinds = [("Other configurations", "#d9d9d9", 22), ("Anchor (cfg0)", "#595959", 30),
-             ("Winner (stage 2)", COLOR["fosae"], 44)]
-    fig, ax = plt.subplots(figsize=(6.5, 0.4 * len(names) + 1.0))
-    for row, (ds, name) in enumerate(names):
+    kinds = [(COLOR["fosae"], "Winner (stage 2)"), ("#595959", "cfg0 (anchor)"),
+             ("#d9d9d9", "Other configurations")]
+    fig, axes = plt.subplots(2, 2, figsize=(6.5, 9.0))
+    for ax, (ds, name), letter in zip(axes.flat, names, "abcd"):
         vals, winner = values[ds]["values"], values[ds]["winner"]
-        ax.axhline(row, color="#eeeeee", linewidth=0.8, zorder=0)
-        groups = [[i for i in vals if i not in (0, winner)], [0], [winner]]
-        for (_l, color, area), keys in zip(kinds, groups):
-            xs = [vals[i] for i in keys if i in vals]
-            ax.scatter(xs, [row] * len(xs), s=area, color=color, edgecolors="black",
-                       linewidths=0.6, zorder=2)
-    ax.set_yticks(range(len(names)))
-    ax.set_yticklabels([n for _d, n in names])
-    ax.set_ylim(len(names) - 0.5, -0.5)
-    ax.tick_params(axis="y", length=0)
-    ax.spines["left"].set_visible(False)
-    ax.set_xlabel("Best validation BCE, stage 1 (lower is better)")
-    fig.legend([Line2D([], [], linestyle="none", marker="o", markersize=math.sqrt(a),
-                       markerfacecolor=c, markeredgecolor="black", markeredgewidth=0.6)
-                for _l, c, a in reversed(kinds)], [l for l, _c, _a in reversed(kinds)],
+        order = sorted(vals, key=lambda i: (vals[i], i))
+        colors = [kinds[0][0] if i == winner else kinds[1][0] if i == 0 else kinds[2][0]
+                  for i in order]
+        ax.barh(range(len(order)), [vals[i] for i in order], color=colors, **EDGE)
+        ax.set_yticks(range(len(order)))
+        ax.set_yticklabels(["cfg%d" % i for i in order])
+        ax.invert_yaxis()
+        ax.set_xlabel("Best validation BCE (lower is better)")
+        ax.text(0.0, 1.02, "(%s) %s" % (letter, name), transform=ax.transAxes, ha="left",
+                va="bottom")
+    for ax in list(axes.flat)[len(names):]:
+        ax.axis("off")
+    fig.legend([Patch(facecolor=c, **EDGE) for c, _l in kinds], [l for _c, l in kinds],
                loc="upper center", ncol=3, bbox_to_anchor=(0.5, 1.0))
-    fig.tight_layout(rect=(0, 0, 1, 0.9))
+    fig.tight_layout(rect=(0, 0, 1, 0.96))
     save(fig, out, "fig_search_val")
     return True
+
+
+# The column titles of the slide table: short, on two lines.
+SLIDE_TITLE = {"pair": "Pair\nAP", "bcubed": "B-cubed\nF1", "step": "Step error\n(px²) ↓",
+               "bit_safe": "Bit error\nsafe ↓", "bit_union": "Bit error\nunion ↓"}
+
+
+def fig_table(data, out, name="table_main"):
+    """The main table as an image for slides: the same cells as
+    `main_table.md`, with the key under the table and no other text."""
+    rows = [(ds, dname, m) for ds, dname in DATASETS for m in MODELS if m in data.get(ds, {})]
+    if not rows:
+        return []
+    first_w, model_w, col_w, row_h, head_h = 0.95, 1.35, 1.2, 0.3, 0.95
+    width = first_w + model_w + col_w * len(METRICS)
+    height = head_h + row_h * len(rows) + 0.55
+    fig = plt.figure(figsize=(width, height))
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, width)
+    ax.set_ylim(height, 0)
+    ax.axis("off")
+    x0 = first_w + model_w
+    # the group titles, each over its columns, with a short rule under it
+    col = 0
+    for title, span in GROUPS:
+        left, right = x0 + col * col_w + 0.08, x0 + (col + span) * col_w - 0.08
+        ax.text((left + right) / 2, 0.2, title, ha="center", va="center", fontsize=11)
+        ax.plot([left, right], [0.36, 0.36], color=INK, linewidth=0.6)
+        col += span
+    ax.text(0.08, 0.68, "Dataset", ha="left", va="center", fontsize=11, weight="bold")
+    ax.text(first_w, 0.68, "Model", ha="left", va="center", fontsize=11, weight="bold")
+    for j, (k, title, _h, _s, _n) in enumerate(METRICS):
+        ax.text(x0 + (j + 0.5) * col_w, 0.68, SLIDE_TITLE.get(k, title), ha="center",
+                va="center", fontsize=10.5, weight="bold", linespacing=1.0)
+    ax.plot([0, width], [0.04, 0.04], color=INK, linewidth=1.2)
+    ax.plot([0, width], [head_h, head_h], color=INK, linewidth=0.8)
+    y, shade, last = head_h, False, None
+    for ds, dname, m in rows:
+        block = data[ds]
+        if ds != last:
+            shade = not shade if last else False
+            n_rows = sum(1 for r in rows if r[0] == ds)
+            if shade:
+                ax.add_patch(Rectangle((0, y), width, row_h * n_rows, facecolor="#f2f2f2",
+                                       linewidth=0, zorder=0))
+            ax.text(0.08, y + row_h / 2, dname, ha="left", va="center", fontsize=11,
+                    weight="bold")
+            bold = bold_cells(block, [x for x in MODELS if x in block])
+            last = ds
+        gray = "#6e6e6e" if m == "oracle" else INK
+        ax.text(first_w, y + row_h / 2, LABEL[m], ha="left", va="center", fontsize=11,
+                color=gray)
+        for j, (k, _t, _h, s, n) in enumerate(METRICS):
+            v = block[m][k]
+            split = x0 + j * col_w + 0.62 * col_w
+            if not v:
+                ax.text(split, y + row_h / 2, DASH, ha="right", va="center", fontsize=11,
+                        color=gray)
+                continue
+            ax.text(split, y + row_h / 2, "%.*f" % (n, mean(v) * s), ha="right", va="center",
+                    fontsize=11, color=gray, weight="bold" if m in bold[k] else "normal")
+            sd = sample_std(v)
+            if sd is not None:
+                ax.text(split + 0.03, y + row_h / 2, "± %.*f" % (n, sd * s), ha="left",
+                        va="center", fontsize=8, color="#6e6e6e")
+        y += row_h
+    ax.plot([0, width], [y, y], color=INK, linewidth=1.2)
+    ax.text(0.08, y + 0.3, KEY, ha="left", va="center", fontsize=9.5, color="#333333")
+    return save(fig, out, name)
 
 
 def main(argv=None):
@@ -516,7 +763,16 @@ def main(argv=None):
     with open(os.path.join(args.out, "main_table.md"), "w") as f:
         f.write(main_table_md(data))
     write_csv(data, os.path.join(args.out, "main_table.csv"))
-    files = ["main_table.md", "main_table.csv"] + fig_main(data, args.out)
+    files = ["main_table.md", "main_table.csv"] + fig_table(data, args.out)
+    best, chosen = collect_best(args.pipeline, tuned)
+    if chosen:
+        with open(os.path.join(args.out, "best_run_table.md"), "w") as f:
+            f.write(best_run_md(best, chosen))
+        write_csv(best, os.path.join(args.out, "best_run_table.csv"))
+        files += ["best_run_table.md", "best_run_table.csv"]
+    else:
+        say("skip: no best_epoch.json of the runs in <dataset>/runs.txt, so no best run table")
+    files += fig_main(data, args.out)
     files += fig_sensitivity(args.pipeline, args.out)
     if args.search:
         values = search_values(args.search) if os.path.isdir(args.search) else {}

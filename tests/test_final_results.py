@@ -212,6 +212,41 @@ class FakeFolderTest(unittest.TestCase):
             rows = list(csv.DictReader(f))
         self.assertEqual(list(rows[0].keys()),
                          ["dataset", "model", "metric", "n", "mean", "std", "values"])
+        self.assertIn("table_main.png", names)
+        # no runs.txt in the fake folder, so no best run table
+        self.assertNotIn("best_run_table.md", names)
+
+    def _runs(self, bces):
+        """A runs.txt with one run folder and `best_epoch.json` for each BCE."""
+        runs = []
+        for k, bce in enumerate(bces):
+            run = os.path.join(self.tmp, "runs", "rep%d" % (k + 1))
+            _write(os.path.join(run, "best_epoch.json"), {"best_val_BCE": bce})
+            runs.append(run)
+        _write(os.path.join(self.tmp, "se", "runs.txt"), "\n".join(runs) + "\n")
+
+    def test_best_run_is_the_lowest_validation_loss(self):
+        self._runs([0.5, 0.4, 0.6])
+        self.assertEqual(fr.best_rep(self.tmp, "se"), ("rep2", 0.4))
+        data, chosen = fr.collect_best(self.tmp)
+        self.assertEqual(chosen[("se", "fosae")], ("rep2", 0.4))
+        self.assertEqual(data["se"]["fosae"]["mAP"], [0.3])
+        self.assertEqual(data["se"]["fosae"]["bit_safe"], [0.4])
+        self.assertEqual(data["se"]["random"]["mAP"], [0.0])  # not a FOSAE row: unchanged
+        text = fr.best_run_md(data, chosen)
+        self.assertIn("SE FOSAE: rep2 (best validation BCE 0.40000)", text)
+
+    def test_counts_list_the_cells_with_fewer_values(self):
+        data = {"se": {"fosae": dict((k, [0.1, 0.2, 0.3]) for k, _t, _h, _s, _n in fr.METRICS)},
+                "havid": {"fosae": dict((k, [0.1, 0.2, 0.3]) for k, _t, _h, _s, _n in fr.METRICS)}}
+        data["havid"]["fosae"]["bcubed"] = [0.1, 0.2]
+        lines, fewer = fr.counts_lines(data)
+        self.assertEqual(fewer, ["HA-ViD, FOSAE, B-cubed F1: 2 of 3"])
+        self.assertIn("| FOSAE | 3 | 3 | 3 | 3 | 3 | 2 to 3 |", lines[2])
+        text = fr.main_table_md(data)
+        for title in ("### Why a ± after a value", "### Why percentages",
+                      "### Why the mean and not the best run"):
+            self.assertIn(title, text)
 
 
 class SearchTest(unittest.TestCase):
@@ -299,8 +334,6 @@ class IntegrationTest(unittest.TestCase):
             self.skipTest("no workbench commit f8bca14")
         folder = {"blind A*, 10 min / 8 GB, shared tasks, weakest_train": "plans_10m_shared",
                   "LM-Cut, 10 min / 8 GB, shared tasks, weakest_train": "plans_10m_shared_lmcut",
-                  "Merge-and-Shrink, 10 min / 8 GB, shared tasks, weakest_train":
-                      "plans_10m_shared_mands",
                   "blind A*, 60 s / 4 GB, shared tasks, weakest_train": "plans_60s_shared",
                   "blind A*, 10 min / 8 GB, per-source tasks, weakest_train": "plans_10m"}
         count = 0
@@ -314,7 +347,9 @@ class IntegrationTest(unittest.TestCase):
             self.assertAlmostEqual(100.0 * fr.sample_std(values), float(row["sd_percent"]),
                                    delta=1e-9)
             count += 1
-        self.assertEqual(count, 20)
+        # Merge-and-Shrink is out: the old plans had the size limit 1 (Fast Downward
+        # 24.06.0, issue1173), and they are in the attic since 2026-12-14.
+        self.assertEqual(count, 16)
 
     @unittest.skipUnless(os.path.isfile(TABLES_JSON), "no tables.json of 2026-12-08")
     def test_bcubed_and_union_match_tables_json(self):
