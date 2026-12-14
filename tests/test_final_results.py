@@ -233,6 +233,8 @@ class FakeFolderTest(unittest.TestCase):
         self.assertEqual(data["se"]["fosae"]["mAP"], [0.3])
         self.assertEqual(data["se"]["fosae"]["bit_safe"], [0.4])
         self.assertEqual(data["se"]["random"]["mAP"], [0.0])  # not a FOSAE row: unchanged
+        self.assertEqual(fr.fig_table(data, self.tmp, "table_best_run", fr.BEST_KEY),
+                         ["table_best_run.png", "table_best_run.pdf"])
         text = fr.best_run_md(data, chosen)
         self.assertIn("SE FOSAE: rep2 (best validation BCE 0.40000)", text)
 

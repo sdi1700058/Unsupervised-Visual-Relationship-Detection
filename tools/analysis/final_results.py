@@ -48,8 +48,12 @@ OFFICIAL = ("mAP", "R@50", "R@100", "P@1")
 GROUPS = [("Relations", 6), ("Planning", 3), ("Successor", 2)]
 DASH = "–"
 KEY = ("Values in % (Step error in px²). Mean ± std over the training runs (FOSAE) or the "
-       "seeds (random sources). Bold: best value without the Oracle. ↓: lower is better. "
+       "seeds (random sources). Bold: best value without the Oracle.\n↓: lower is better. "
        "–: no value. Test clips, default setting (blind A*, 10 min, 8 GB, shared tasks).")
+BEST_KEY = ("FOSAE rows: the one run with the lowest validation loss (no ±). Other rows: mean "
+            "± std over the seeds. Values in % (Step error in px²).\nBold: best value without "
+            "the Oracle. ↓: lower is better. –: no value. Test clips, default setting (blind A*, "
+            "10 min, 8 GB, shared tasks).")
 # One color for each model in every figure. Oracle is a neutral gray: it is
 # the upper reference, not a competitor.
 COLOR = {"fosae": "#257de0", "random": "#f47230", "gt_values": "#00b894",
@@ -57,7 +61,7 @@ COLOR = {"fosae": "#257de0", "random": "#f47230", "gt_values": "#00b894",
 BAR_MODELS = ["fosae", "random", "gt_values", "gt_objects", "oracle"]
 INK = "#222222"  # the "0" marks
 ALPHA = 0.35  # the light top of a bar: from the mean to the mean plus 1 std
-STD_LABEL = "Light top: + 1 std"
+STD_LABEL = "Light top: mean + 1 std"
 EDGE = {"edgecolor": "black", "linewidth": 0.6}
 
 
@@ -417,19 +421,24 @@ EXPLAIN = """\
 ## How to read the table
 
 Each row is a model or a reference source. Each column is one metric of the
-evaluation framework. All values come from the test clips and the default
-setting: blind A*, 10 minutes and 8 GB for each task, and the same tasks for
-all the sources. `table_main.png` is the same table for slides, with a key only.
+evaluation framework. All values come from the test clips. The planning
+setting is the default: blind A*, 10 minutes and 8 GB for each task. All the
+sources plan the same tasks. `table_main.png` is the same table for slides,
+with a key only.
 
 ### Why a ± after a value
 
-FOSAE trains 3 times, each time from different random starting weights (rep1
-to rep3).{tuned} Each random source runs with several seeds. Each run or seed gives
-a different value. The table shows the mean, and after the ± the sample
-standard deviation (n - 1 in the denominator). The ± shows how much a result
-changes from one run to the next. The Oracle has no random part, so it has one
-value and no ±. In the figures, the light top of a bar shows the mean plus 1
-standard deviation.
+FOSAE has 3 runs with the same configuration (rep1 to rep3). Training has
+random parts, so the runs can give different values.{tuned}
+
+Each random source has several seeds, and each seed can give a different
+value. The table shows the mean, and after the ± the sample standard deviation
+(n - 1 in the denominator). The ± shows how much a value changes from one run
+or seed to the next. The Oracle has no random part, so it has one value and
+no ±.
+
+In the figures, the light top of a bar goes up to the mean plus 1 standard
+deviation. A bar with 1 value or a standard deviation of 0 has no light top.
 
 Number of values behind each mean (n), over the 4 datasets:
 
@@ -439,41 +448,59 @@ Number of values behind each mean (n), over the 4 datasets:
 
 ### Why percentages
 
-Most metrics are shares, a fraction between 0 and 1. mAP, R@50, R@100, P@1,
-Pair AP and B-cubed F1 measure the relation predictions. Found and Valid are
-the shares of the planning tasks with a plan and with a valid plan. The bit
-errors are the shares of wrong bits in the predicted next state. The table
-multiplies each share by 100. This does not change the result: 0.2345 and
-23.45 % are the same value. The relation detection papers, from VidVRD on,
-show these metrics in %, so the table does the same. The Step error is not a
-share. It is the median, over the checked plans, of the mean squared error of
-the box positions, so it stays in px².
+All the metrics except the Step error have values from 0 to 1. mAP, R@50,
+R@100, P@1, Pair AP and B-cubed F1 measure the relation predictions. Found and
+Valid are the shares of the planning tasks with a plan and with a valid plan.
+The bit errors are the shares of wrong bits in the predicted next state.
+
+The table multiplies these values by 100. This does not change the result:
+0.2345 and 23.45 % are the same value. Relation detection papers on VidVRD
+show mAP and R@K in %, for example RePro (`notes/lit/papers/gao2023repro.txt`,
+Table 2). The table uses % for all these metrics, so that their columns have
+the same scale.
+
+The Step error is a squared error of box positions, not a share. For one step,
+it is the sum of the squared errors of the 4 box coordinates, as a mean over
+the objects and frames. The unit is px² on the 300 x 200 canvas of the plan
+check (`planner/plan_check.py`). Each run gives the median over its checked
+plans, and the table shows the mean of these medians. The median includes the
+tasks with the same start and goal, as the plan check does.
 
 ### Why the mean and not the best run
 
-The best of the 3 runs on the test clips uses the test clips to make a choice.
-The rule of the supervisors (`notes/thesis/SUPERVISOR.md`, section 6) forbids
-this: every choice uses the train and validation clips, and the test clips
-make the final table once. The best test run also gives a value that a new
-training run does not reach on average. The usual practice is to show the mean
-and the standard deviation over several runs. `best_run_table.md` shows the
-choice that the rule permits: for each dataset, the FOSAE run with the lowest
-validation loss (best validation BCE), chosen without the test clips.
+To pick the best of the 3 runs by its test values is a choice with the test
+clips. The supervisors ask that the choice of the best parameters uses only
+the train and validation clips (`notes/thesis/SUPERVISOR.md`, section 6). The
+operative reading of that section applies the rule to every choice, so also
+to the choice of a run. The best test value of 3 runs is also higher than the
+value of a new run on average.
+
+Papers on learned symbols show the mean and the standard deviation over
+several runs or seeds (`notes/lit/rw-notes/ahmetoglu2022deepsym.md`,
+`silver2023predicate.md`). RePro and VrdONE show one value for each method.
+`best_run_table.md` shows the choice that the rule permits. For each dataset,
+it keeps the FOSAE run{best_tuned} with the lowest validation loss (best
+validation BCE). This choice does not use the test clips.
 
 ### Bold, Oracle and dashes
 
 - Bold: the best mean of each column in each dataset, without the Oracle.
   Higher is better, except for the Step error and the bit errors. Equal means
-  are all bold. A column with all means equal has no bold.
-- Oracle: it uses the ground-truth labels in place of the learned states. It
-  is the upper reference, not a competitor, so it gets no bold.
+  at the shown precision are all bold. A column with fewer than 2 different
+  means has no bold.
+- Oracle: it uses the ground-truth relations as bits in place of the learned
+  states. It is a reference, not a competitor, so it gets no bold. It does not
+  always have the best value. A task with the same start and goal never counts
+  as found, so another source can have a higher Found (HA-ViD). The B-cubed F1
+  of the Oracle is 100 by definition, not a measurement.
 - A dash means that the cell has no value:
   - Valid and Step error: the plan check needs the box decoder of a FOSAE run.
-    GT values, GT objects and the Oracle use the ground-truth labels, which
+    GT values, GT objects and the Oracle use the ground-truth relations, which
     have no decoder. The Step error also needs at least one found plan, and
     Random finds none.
-  - B-cubed F1: GT values and GT objects have no name-free result of their own
-    (their file holds a copy of the rep1 result, so the table does not use it).
+  - B-cubed F1: GT values and GT objects have no name-free result of their
+    own. Their file holds a copy of the rep1 result, so the table does not use
+    it.
   - Bit errors on VidVRD: the successor test needs action labels, and VidVRD
     has none.
 """
@@ -481,14 +508,15 @@ validation loss (best validation BCE), chosen without the test clips.
 
 def main_table_md(data):
     counts, fewer = counts_lines(data)
-    fewer_text = ("Cells with fewer values (one run gave no value):\n\n" +
+    fewer_text = ("Cells with fewer values (one run has no value for the metric):\n\n" +
                   "\n".join("- %s" % f for f in fewer)) if fewer else \
         "Every cell has the full number of values of its model and metric."
     tuned = any("fosae_tuned" in data.get(ds, {}) for ds, _n in DATASETS)
     return "\n".join(["# Main results, test clips, default setting", ""] + table_lines(data) +
                      ["", EXPLAIN.format(counts="\n".join(counts), fewer=fewer_text, tuned=(
-                         " FOSAE (tuned) also trains 3 times, with the winning configuration\n"
-                         "of the search." if tuned else ""))])
+                         "\nFOSAE (tuned) has 3 runs of the winning configuration of the search: "
+                         "its\nstage-1 run and its 2 stage-2 runs." if tuned else ""),
+                         best_tuned=" and the FOSAE (tuned) run" if tuned else "")])
 
 
 def best_run_md(data, chosen):
@@ -611,13 +639,13 @@ def fig_main(data, out):
 
 # (level, test folder name, color). Blue is the default setting, the FOSAE
 # setting of the main table.
-SENSITIVITY = [[("60 s, 4 GB", "plans_60s_shared", "#bdbdbd"),
-                ("10 min, 8 GB", "plans_10m_shared", COLOR["fosae"])],
-               [("Per-source tasks", "plans_10m", "#bdbdbd"),
-                ("Shared tasks", "plans_10m_shared", COLOR["fosae"])],
-               [("Blind A*", "plans_10m_shared", COLOR["fosae"]),
+SENSITIVITY = [[("60 s, 4 GB", "plans_60s_shared", "#a0a0a0"),
+                ("10 min, 8 GB (default)", "plans_10m_shared", COLOR["fosae"])],
+               [("Per-source tasks", "plans_10m", "#a0a0a0"),
+                ("Shared tasks (default)", "plans_10m_shared", COLOR["fosae"])],
+               [("Blind A* (default)", "plans_10m_shared", COLOR["fosae"]),
                 ("LM-Cut", "plans_10m_shared_lmcut", "#737373"),
-                ("Merge-and-Shrink", "plans_10m_shared_mands", "#bdbdbd")]]
+                ("Merge-and-Shrink", "plans_10m_shared_mands", "#c8c8c8")]]
 
 
 def fig_sensitivity(pipeline, out):
@@ -652,7 +680,7 @@ def fig_search(values, out):
     names = [(ds, n) for ds, n in DATASETS if ds in values]
     if not names:
         return False
-    kinds = [(COLOR["fosae"], "Winner (stage 2)"), ("#595959", "cfg0 (anchor)"),
+    kinds = [(COLOR["fosae"], "Winner (chosen in stage 2)"), ("#595959", "cfg0 (anchor)"),
              ("#d9d9d9", "Other configurations")]
     fig, axes = plt.subplots(2, 2, figsize=(6.5, 9.0))
     for ax, (ds, name), letter in zip(axes.flat, names, "abcd"):
@@ -664,7 +692,7 @@ def fig_search(values, out):
         ax.set_yticks(range(len(order)))
         ax.set_yticklabels(["cfg%d" % i for i in order])
         ax.invert_yaxis()
-        ax.set_xlabel("Best validation BCE (lower is better)")
+        ax.set_xlabel("Best validation BCE, stage 1\n(lower is better)")
         ax.text(0.0, 1.02, "(%s) %s" % (letter, name), transform=ax.transAxes, ha="left",
                 va="bottom")
     for ax in list(axes.flat)[len(names):]:
@@ -681,7 +709,7 @@ SLIDE_TITLE = {"pair": "Pair\nAP", "bcubed": "B-cubed\nF1", "step": "Step error\
                "bit_safe": "Bit error\nsafe ↓", "bit_union": "Bit error\nunion ↓"}
 
 
-def fig_table(data, out, name="table_main"):
+def fig_table(data, out, name="table_main", key=None):
     """The main table as an image for slides: the same cells as
     `main_table.md`, with the key under the table and no other text."""
     rows = [(ds, dname, m) for ds, dname in DATASETS for m in MODELS if m in data.get(ds, {})]
@@ -689,7 +717,7 @@ def fig_table(data, out, name="table_main"):
         return []
     first_w, model_w, col_w, row_h, head_h = 0.95, 1.35, 1.2, 0.3, 0.95
     width = first_w + model_w + col_w * len(METRICS)
-    height = head_h + row_h * len(rows) + 0.55
+    height = head_h + row_h * len(rows) + 0.75
     fig = plt.figure(figsize=(width, height))
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, width)
@@ -741,7 +769,8 @@ def fig_table(data, out, name="table_main"):
                         va="center", fontsize=8, color="#6e6e6e")
         y += row_h
     ax.plot([0, width], [y, y], color=INK, linewidth=1.2)
-    ax.text(0.08, y + 0.3, KEY, ha="left", va="center", fontsize=9.5, color="#333333")
+    ax.text(0.08, y + 0.4, key or KEY, ha="left", va="center", fontsize=9.5, color="#333333",
+            linespacing=1.4)
     return save(fig, out, name)
 
 
@@ -770,6 +799,7 @@ def main(argv=None):
             f.write(best_run_md(best, chosen))
         write_csv(best, os.path.join(args.out, "best_run_table.csv"))
         files += ["best_run_table.md", "best_run_table.csv"]
+        files += fig_table(best, args.out, "table_best_run", BEST_KEY)
     else:
         say("skip: no best_epoch.json of the runs in <dataset>/runs.txt, so no best run table")
     files += fig_main(data, args.out)
